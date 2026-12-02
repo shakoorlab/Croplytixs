@@ -9,6 +9,7 @@ handoff) and checked against that handoff's expected outputs.
                tiles, averaged into a canopy probability raster
     assign.py  step 2, decide which plot owns it: a seeded watershed from each
                plot's centre through connected canopy, with a reach limit
+    brush.py   a reviewer's corrections, laid onto the field's grid for step 2
     report.py  per-plot numbers, QC flags, the CSV, the overlay picture
 
 Nothing here knows about Firestore, buckets or HTTP: functions take arrays and

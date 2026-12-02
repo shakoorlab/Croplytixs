@@ -16,8 +16,9 @@ to numbers it didn't see.
 
 `rejected` keeps a plot out of the trait series (frontend/src/api/traits.js) and
 is marked in the CSV; `accepted` confirms the model's number. Neither changes
-the number itself: correcting the canopy is a later step, and makes a new
-version.
+the number itself. Correcting the canopy does (app/corrections.py): a run that
+applied a plot's brush strokes marks it `corrected`, and that reads as accepted
+with an edit ("Corrected") until a person decides on that version.
 """
 
 from __future__ import annotations
@@ -48,15 +49,18 @@ def applies(record: dict | None, plot: dict, version: int) -> bool:
 
 def merge(plots: list[dict], records: list[dict], version: int) -> list[dict]:
     """The plots of one version with their decisions: `qc` is `accepted` or
-    `rejected` where a decision stands, the model's `pending` or `passed`
-    otherwise; `decision` says who decided what, when, and whether it is stale."""
+    `rejected` where a decision stands, `accepted` (edited) where the version
+    applied a person's corrections, the model's `pending` or `passed` otherwise;
+    `decision` says who decided what, when, whether it is stale, and whether
+    the number is a corrected one (`edited`)."""
     by_plot = {r["plotId"]: r for r in records if r.get("decision") in DECISIONS}
     out = []
     for plot in plots:
         record = by_plot.get(plot["plotId"])
+        corrected = plot.get("corrected")
         merged = {**plot, "decision": None}
-        if record:
-            stands = applies(record, plot, version)
+        stands = bool(record) and applies(record, plot, version)
+        if record and (stands or not corrected):
             merged["decision"] = {
                 "decision": record["decision"],
                 "version": record.get("version"),
@@ -64,9 +68,24 @@ def merge(plots: list[dict], records: list[dict], version: int) -> list[dict]:
                 "at": record.get("at"),
                 "note": record.get("note"),
                 "stale": not stands,
+                "edited": bool(corrected) and stands and record["decision"] == "accepted",
+                "source": "review",
             }
             if stands:
                 merged["qc"] = record["decision"]
+        elif corrected:
+            # Painted on, and measured with the strokes: a person's number.
+            merged["decision"] = {
+                "decision": "accepted",
+                "version": version,
+                "by": corrected.get("by"),
+                "at": corrected.get("at"),
+                "note": None,
+                "stale": False,
+                "edited": True,
+                "source": "correction",
+            }
+            merged["qc"] = "accepted"
         out.append(merged)
     return out
 
@@ -76,6 +95,7 @@ def summarize(summary: dict, plots: list[dict]) -> dict:
     pending = [p for p in plots if p.get("qc") == "pending"]
     accepted = sum(1 for p in plots if p.get("qc") == "accepted")
     rejected = sum(1 for p in plots if p.get("qc") == "rejected")
+    edited = sum(1 for p in plots if p.get("qc") == "accepted" and (p.get("decision") or {}).get("edited"))
     return {
         **summary,
         "pending": len(pending),
@@ -83,7 +103,7 @@ def summarize(summary: dict, plots: list[dict]) -> dict:
         "accepted": accepted,
         "rejected": rejected,
         "reviewed": accepted + rejected,
-        "edited": 0,
+        "edited": edited,  # accepted with corrections ("Corrected"), counted in `accepted` too
         "audit": 0,
     }
 

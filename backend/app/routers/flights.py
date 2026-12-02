@@ -55,12 +55,15 @@ from ..ids import flight_id as new_flight_id
 from ..ids import safe_filename
 from ..jobs import has_plot_grid, queue_processing, queued, start_ingest, start_processing
 from ..model_registry import UnknownModel, resolve
-from .. import review
+from .. import corrections, review
 from ..schemas import (
+    CorrectionRequest,
+    CorrectionSaved,
     DecisionOutcome,
     DecisionRequest,
     FileDeclaration,
     Flight,
+    FlightCorrections,
     FlightCreate,
     FlightMap,
     FlightResults,
@@ -560,6 +563,73 @@ def clear_decision(
     return _decide(trial_id, flight_id, version, plot_id, None, None, user, account, repo, store)
 
 
+# ---------------------------------------------------------------------------
+# brush corrections
+# ---------------------------------------------------------------------------
+def _current_or_none(flight: dict, repo: Repo) -> dict | None:
+    current = (flight.get("result") or {}).get("id")
+    return repo.get_result(current) if current else None
+
+
+def _correction_out(rec: dict, applied: dict[str, int]) -> dict:
+    return {
+        "plotId": rec["plotId"],
+        "strokes": rec.get("strokes") or [],
+        "revision": rec.get("revision") or 0,
+        "by": rec.get("by"),
+        "at": rec.get("at"),
+        "pending": corrections.is_pending(rec, applied),
+    }
+
+
+@router.get("/{flight_id}/corrections", response_model=FlightCorrections)
+def list_corrections(
+    trial_id: str,
+    flight_id: str,
+    account: str = Depends(current_account),
+    repo: Repo = Depends(get_repo),
+):
+    """Every plot's brush strokes on the flight, and the plots whose strokes
+    the current result doesn't include yet (`pending`): processing the flight
+    again applies them, as a new version."""
+    flight = _require_flight(account, trial_id, flight_id, repo)
+    doc = _current_or_none(flight, repo)
+    applied = corrections.applied_in(doc)
+    records = [r for r in repo.list_corrections(flight_id) if r.get("strokes") or r["plotId"] in applied]
+    return {
+        "version": doc["version"] if doc else None,
+        "plots": [_correction_out(r, applied) for r in sorted(records, key=lambda r: r["plotId"])],
+        "pending": corrections.pending(records, doc),
+    }
+
+
+@router.put("/{flight_id}/corrections/{plot_id:path}", response_model=CorrectionSaved)
+def save_correction(
+    trial_id: str,
+    flight_id: str,
+    plot_id: str,
+    body: CorrectionRequest,
+    user: User = Depends(current_user),
+    account: str = Depends(current_account),
+    repo: Repo = Depends(get_repo),
+    store: ObjectStore = Depends(get_store),
+):
+    """Saves a plot's brush strokes, replacing what was there (an empty list
+    clears them). The numbers change when the flight is processed again: the
+    run lays every plot's strokes onto the canopy before splitting it."""
+    flight = _require_flight(account, trial_id, flight_id, repo)
+    doc = _current_or_none(flight, repo)
+    if not doc:
+        raise HTTPException(409, "This flight has no results to correct yet.")
+    if not any(p["plotId"] == plot_id for p in _plots(store, doc)):
+        raise HTTPException(404, f"No plot '{plot_id}' in this flight's results.")
+    existing = repo.get_correction(corrections.correction_id(flight_id, plot_id))
+    strokes = [s.model_dump() for s in body.strokes]
+    rec = corrections.record(existing, flight=flight, plot_id=plot_id, strokes=strokes, by=user.email or user.uid, at=utcnow())
+    repo.put_correction(rec)
+    return {"plot": _correction_out(rec, corrections.applied_in(doc)), "pending": corrections.pending(repo.list_corrections(flight_id), doc)}
+
+
 @router.get("/{flight_id}/map", response_model=FlightMap)
 def get_map(
     trial_id: str,
@@ -627,7 +697,9 @@ def download_results_csv(
     store: ObjectStore = Depends(get_store),
 ):
     """The result as CSV: the research pipeline's columns, then the platform's,
-    then the review: `review` (accepted, rejected, pending or passed), who and when."""
+    then the review: `review` (accepted, corrected, rejected, pending or
+    passed), who and when. A corrected plot's numbers are the ones measured
+    with its brush strokes."""
     flight = _require_flight(account, trial_id, flight_id, repo)
     doc = _result(flight, version, repo)
     if store.stat(doc["files"]["csv"]) is None:
@@ -641,7 +713,8 @@ def download_results_csv(
     for row in reader:
         plot = by_id.get(row.get("plot_id"), {})
         standing = plot.get("decision") if plot.get("qc") in review.DECISIONS else None
-        writer.writerow({**row, "review": plot.get("qc", ""), "reviewed_by": (standing or {}).get("by") or "", "reviewed_at": (standing or {}).get("at") or ""})
+        status = "corrected" if plot.get("qc") == "accepted" and (standing or {}).get("edited") else plot.get("qc", "")
+        writer.writerow({**row, "review": status, "reviewed_by": (standing or {}).get("by") or "", "reviewed_at": (standing or {}).get("at") or ""})
     data = out.getvalue().encode("utf-8")
     name = _export_name(flight, doc["version"], ".csv")
     return Response(

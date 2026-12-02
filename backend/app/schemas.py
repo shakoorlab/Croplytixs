@@ -9,9 +9,10 @@ does not ripple into the components.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 # ---------------------------------------------------------------------------
@@ -268,6 +269,64 @@ class PlotResult(BaseModel):
 class DecisionOutcome(BaseModel):
     plot: PlotResult  # the plot as results now show it
     summary: dict[str, Any]  # the version's summary, recounted
+
+
+class Stroke(BaseModel):
+    """One stroke of the Reviewer's brush (app/pipeline/brush.py): `add` paints
+    canopy for the plot it was drawn on, `erase` says it isn't canopy."""
+
+    mode: Literal["add", "erase"]
+    widthM: float = Field(gt=0, le=2.0)  # the brush's diameter, in metres
+    # The path in the orthophoto's coordinates, flattened: x0, y0, x1, y1, …
+    # (Firestore can't store a list of lists.) One point is a dab.
+    points: list[float] = Field(min_length=2, max_length=4000)
+
+    @field_validator("points")
+    @classmethod
+    def _pairs(cls, points: list[float]) -> list[float]:
+        if len(points) % 2:
+            raise ValueError("points are x, y pairs")
+        if not all(math.isfinite(v) for v in points):
+            raise ValueError("points must be numbers")
+        return [round(v, 3) for v in points]  # to the millimetre, as plot boxes are
+
+
+class CorrectionRequest(BaseModel):
+    """A plot's strokes, all of them: they replace what was saved. An empty
+    list clears the plot's corrections."""
+
+    strokes: list[Stroke] = Field(max_length=200)
+
+    @field_validator("strokes")
+    @classmethod
+    def _size(cls, strokes: list[Stroke]) -> list[Stroke]:
+        if sum(len(s.points) for s in strokes) > 20_000:
+            raise ValueError("too many points for one plot: undo some strokes or clear the plot")
+        return strokes
+
+
+class PlotCorrection(BaseModel):
+    plotId: str
+    strokes: list[Stroke]
+    revision: int
+    by: str | None = None
+    at: str | None = None
+    # Saved since the current result was made: its numbers don't include these strokes yet.
+    pending: bool
+
+
+class FlightCorrections(BaseModel):
+    """Every plot's brush strokes on a flight, and which aren't in its current
+    result yet: running the flight again applies them."""
+
+    version: int | None  # the current result's
+    plots: list[PlotCorrection]
+    pending: list[str]
+
+
+class CorrectionSaved(BaseModel):
+    plot: PlotCorrection
+    pending: list[str]
 
 
 class ResultVersion(BaseModel):

@@ -17,6 +17,7 @@ Firestore layout
     flights/{flightId}             one document per flight
     results/{flightId}:v{n}        one per processing run, never changed
     decisions/{flightId}:{plotId}  a person's Accept or Reject on a plot (app/review.py)
+    corrections/{flightId}:{plotId}  a reviewer's brush strokes on a plot (app/corrections.py)
 
 A trial's id (`guadeloupe-yam-2026`, minted from its name) only has to be
 unique within its account, so the account is part of the document id. Two
@@ -45,6 +46,7 @@ removes a whole class of "why is this date off by five hours" bugs.
 
 from __future__ import annotations
 
+import copy
 from datetime import datetime, timezone
 from typing import Any, Protocol
 
@@ -102,6 +104,11 @@ class Repo(Protocol):
     def put_decision(self, doc: Doc) -> Doc: ...
     def list_decisions(self, flight_id: str) -> list[Doc]: ...
 
+    # brush corrections — one per plot of a flight (app/corrections.py), the same way
+    def get_correction(self, correction_id: str) -> Doc | None: ...
+    def put_correction(self, doc: Doc) -> Doc: ...
+    def list_corrections(self, flight_id: str) -> list[Doc]: ...
+
     def describe(self) -> str: ...
 
 
@@ -114,6 +121,7 @@ class MemoryRepo:
         self._flights: dict[str, Doc] = {}
         self._results: dict[str, Doc] = {}
         self._decisions: dict[str, Doc] = {}
+        self._corrections: dict[str, Doc] = {}
 
     def create_trial(self, doc: Doc) -> Doc:
         self._trials[trial_key(doc["accountId"], doc["id"])] = dict(doc)
@@ -183,6 +191,17 @@ class MemoryRepo:
     def list_decisions(self, flight_id: str) -> list[Doc]:
         return [dict(d) for d in self._decisions.values() if d.get("flightId") == flight_id]
 
+    def get_correction(self, correction_id: str) -> Doc | None:
+        doc = self._corrections.get(correction_id)
+        return copy.deepcopy(doc) if doc else None
+
+    def put_correction(self, doc: Doc) -> Doc:
+        self._corrections[doc["id"]] = copy.deepcopy(doc)
+        return doc
+
+    def list_corrections(self, flight_id: str) -> list[Doc]:
+        return [copy.deepcopy(d) for d in self._corrections.values() if d.get("flightId") == flight_id]
+
     def describe(self) -> str:
         return "memory"
 
@@ -195,6 +214,7 @@ class FirestoreRepo:
     FLIGHTS = "flights"
     RESULTS = "results"
     DECISIONS = "decisions"
+    CORRECTIONS = "corrections"
 
     def __init__(self, project: str | None = None, database: str = "(default)"):
         from google.cloud import firestore
@@ -293,6 +313,18 @@ class FirestoreRepo:
 
     def list_decisions(self, flight_id: str) -> list[Doc]:
         return [s.to_dict() for s in self._where(self.DECISIONS, "flightId", flight_id).stream()]
+
+    # -- brush corrections ---------------------------------------------------------
+    def get_correction(self, correction_id: str) -> Doc | None:
+        snap = self._db.collection(self.CORRECTIONS).document(correction_id).get()
+        return snap.to_dict() if snap.exists else None
+
+    def put_correction(self, doc: Doc) -> Doc:
+        self._db.collection(self.CORRECTIONS).document(doc["id"]).set(doc)
+        return doc
+
+    def list_corrections(self, flight_id: str) -> list[Doc]:
+        return [s.to_dict() for s in self._where(self.CORRECTIONS, "flightId", flight_id).stream()]
 
     def describe(self) -> str:
         return f"firestore:{self._database}"

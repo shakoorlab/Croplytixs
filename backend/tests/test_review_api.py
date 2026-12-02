@@ -23,7 +23,7 @@ PASSED = {**FLAGGED, "plotId": "A/2", "file": "r1_c2_6_t_08-20-26", "col": 2, "a
           "flags": [], "flag": None, "flagLabel": None, "qc": "passed", "bareCentre": False}  # fmt: skip
 
 
-def store_version(repo, store, flight, version, plots, current=True):
+def store_version(repo, store, flight, version, plots, current=True, applied=None):
     prefix = f"{flight['storagePrefix']}/results/v{version}"
     files = {"plots": f"{prefix}/plots.json", "csv": f"{prefix}/canopy.csv", "overlay": f"{prefix}/overlay.webp"}
     store.put(files["plots"], io.BytesIO(json.dumps(plots).encode()))
@@ -39,6 +39,7 @@ def store_version(repo, store, flight, version, plots, current=True):
         "summary": {"plots": len(plots), "meanCover": 21.1, "flaggedTotal": flagged, "pending": flagged, "pendingFlags": flagged,
                     "accepted": 0, "rejected": 0, "edited": 0, "audit": 0, "canopyCountedM2": 1.58},
         "files": files,
+        "corrections": {"applied": applied or {}},
     }  # fmt: skip
     repo.create_result(doc)
     if current:

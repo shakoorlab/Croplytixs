@@ -104,10 +104,16 @@ export function rerunIngest(trialId, flightId) {
 /**
  * POST /api/trials/{id}/flights/{fid}/process — measures canopy per plot as a
  * new result version. Ingest starts it by itself for a flight with a plot grid;
- * this is the retry, and the rerun. Answers 202 with the flight, its run `queued`.
+ * this is the retry, the rerun, and the Reviewer's Recompute (every run applies
+ * the flight's brush corrections). `modelId` keeps a run on the model the
+ * flight's result used; without it the API takes the default model.
+ * Answers 202 with the flight, its run `queued`.
  */
-export function processFlight(trialId, flightId, { force = false } = {}) {
-  return apiFetch(`${flightsKey(trialId)}/${flightId}/process${force ? '?force=true' : ''}`, { method: 'POST' });
+export function processFlight(trialId, flightId, { force = false, modelId = null } = {}) {
+  return apiFetch(`${flightsKey(trialId)}/${flightId}/process${force ? '?force=true' : ''}`, {
+    method: 'POST',
+    ...(modelId && { json: { modelId } })
+  });
 }
 
 /**

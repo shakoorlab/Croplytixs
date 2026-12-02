@@ -248,7 +248,7 @@ export default function TrialReview() {
                 <StatTile
                   label="Reviewed"
                   value={summary.accepted + summary.rejected}
-                  hint={`${summary.accepted} accepted · ${summary.rejected} rejected`}
+                  hint={`${summary.accepted} accepted${summary.edited ? ` (${summary.edited} corrected)` : ''} · ${summary.rejected} rejected`}
                   onClick={() => setFilter('reviewed')}
                   active={filter === 'reviewed'}
                 />

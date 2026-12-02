@@ -194,6 +194,42 @@ def test_a_rerun_keeps_the_review_decisions_and_the_pending_count(repo, store, t
     assert repo.get_flight_unscoped("flt_1")["flagged"] == review.summarize(second["summary"], merged)["pending"]
 
 
+def test_a_run_applies_the_reviewers_brush_strokes(repo, store, tmp_path, spec, weights):
+    """Recompute in the Reviewer: a run like any other, reusing the canopy map,
+    with every plot's strokes laid on before the split (app/corrections.py)."""
+    from app import corrections, review
+
+    stored_flight(repo, store, tmp_path, spec, weights)
+    first = process_flight("flt_1", repo, store)
+    before = {r["plotId"]: r for r in json.loads(b"".join(store.open(first["files"]["plots"])))}
+    flight = repo.get_flight_unscoped("flt_1")
+    wipe = {"mode": "erase", "widthM": 1.2, "points": [1.2, 1.23, 1.72, 1.23]}  # all of box 1-1, short of 1-2
+    dab = {"mode": "add", "widthM": 0.3, "points": [2.86, 1.23]}  # the middle of box 1-2
+    for plot_id, strokes in (("1-1", [wipe]), ("1-2", [dab])):
+        repo.put_correction(corrections.record(None, flight=flight, plot_id=plot_id, strokes=strokes, by="t@example.com", at="2026-11-16T00:00:00+00:00"))
+    repo.put_correction(corrections.record(None, flight=flight, plot_id="2-1", strokes=[], by="t@example.com", at="2026-11-16T00:00:00+00:00"))
+
+    queue_processing(repo.get_flight_unscoped("flt_1"), repo, spec.id)
+    doc = process_flight("flt_1", repo, store)
+    assert doc["version"] == 2 and doc["timings"]["reusedProbability"]
+    assert doc["corrections"]["applied"] == {"1-1": 1, "1-2": 1, "2-1": 1} and doc["corrections"]["plots"] == 2
+    assert corrections.pending(repo.list_corrections("flt_1"), doc) == []
+    saved = json.loads(b"".join(store.open(doc["files"]["corrections"])))
+    assert [p["plotId"] for p in saved if p["strokes"]] == ["1-1", "1-2"]
+
+    rows = {r["plotId"]: r for r in json.loads(b"".join(store.open(doc["files"]["plots"])))}
+    assert rows["1-1"]["cover"] == 0 and rows["1-1"]["corrected"]["revision"] == 1
+    assert rows["1-2"]["cover"] >= max(15, before["1-2"]["cover"])  # the dab alone is 17% of the box
+    assert rows["2-3"]["cover"] == before["2-3"]["cover"]  # far from any stroke
+    assert "corrected" not in rows["2-1"] and doc["summary"]["corrected"] == 2
+
+    merged = review.merge(list(rows.values()), repo.list_decisions("flt_1"), 2)
+    assert {p["plotId"]: p["qc"] for p in merged if p["decision"]} == {"1-1": "accepted", "1-2": "accepted"}
+    assert repo.get_flight_unscoped("flt_1")["flagged"] == review.summarize(doc["summary"], merged)["pending"]
+    meta = json.loads(b"".join(store.open(doc["files"]["metadata"])))
+    assert meta["inputs"]["corrections"] == {"plots": 2, "sha256": doc["corrections"]["sha256"]}
+
+
 def test_a_nudged_grid_is_a_new_field(repo, store, tmp_path, spec, weights):
     stored_flight(repo, store, tmp_path, spec, weights)
     first = process_flight("flt_1", repo, store)

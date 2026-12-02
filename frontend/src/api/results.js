@@ -21,7 +21,9 @@ import { resultsPath, useFlights, useTrial } from './trials';
  * most serious QC flag, if any. `qc` is the model's call (`pending` for a
  * flagged plot, `passed` otherwise; QcChip: "Auto-passed") until a person
  * accepts or rejects the plot: the API merges decisions in (api/decisions.js),
- * and the summary's counts follow.
+ * and the summary's counts follow. A plot a run measured with a reviewer's
+ * brush strokes carries `corrected` and reads as accepted with
+ * `decision.edited` (QcChip: "Corrected"; api/corrections.js).
  */
 
 export const FLAG_LABELS = {
@@ -62,7 +64,11 @@ export function useTrialResults(trialId) {
   const paths = withResults.map((flight) => resultsPath(trialId, flight.id, flight.result.version));
   const resultsQuery = useSWR(paths.length ? ['trial-results', ...paths] : null, ([, ...keys]) => fetchAll(keys), {
     revalidateOnFocus: false,
-    revalidateIfStale: false
+    revalidateIfStale: false,
+    // A new version (a recompute, say) changes the key: keep showing the old
+    // results until the new ones are in. They are matched to flights by id
+    // below, so another trial's never show.
+    keepPreviousData: true
   });
 
   const planting = useMemo(() => plantingFor(flights), [flights]);

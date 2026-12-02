@@ -79,8 +79,10 @@ the end of `docs/gcp-setup.md` (Application Default Credentials).
 | GET | `/api/trials/{trial_id}/flights/{flight_id}/files/{role}/{name}` | stream a stored file back (up to 32 MiB) |
 | POST | `/api/trials/{trial_id}/flights/{flight_id}/process` | measure canopy per plot as a new result version (`{modelId}` optional; `?force=true` if stuck) |
 | GET | `/api/trials/{trial_id}/flights/{flight_id}/results` | the current result (or `?version=n`): summary, every plot, all versions |
-| GET | `/api/trials/{trial_id}/flights/{flight_id}/results/csv` | the result as CSV (the research pipeline's columns first, each plot's review last) |
+| GET | `/api/trials/{trial_id}/flights/{flight_id}/results/csv` | the result as CSV (the research pipeline's columns first, each plot's review last: accepted, corrected, rejected, pending or passed) |
 | PUT / DELETE | `/api/trials/{trial_id}/flights/{flight_id}/results/{version}/decisions/{plot_id}` | accept or reject a plot of the current result (`{decision, note}`), or take it back (app/review.py) |
+| GET | `/api/trials/{trial_id}/flights/{flight_id}/corrections` | every plot's brush strokes, and the plots whose strokes the current result doesn't include yet (`pending`) |
+| PUT | `/api/trials/{trial_id}/flights/{flight_id}/corrections/{plot_id}` | save a plot's brush strokes (`{strokes}`, `[]` clears); the next process run applies them (app/corrections.py) |
 | GET | `/api/trials/{trial_id}/flights/{flight_id}/results/overlay` | the result's field picture (WebP) |
 | GET | `/api/trials/{trial_id}/flights/{flight_id}/map` | short-lived signed links to the viewing COG and a result's assignment raster (`?version=n`), read by the browser with Range requests |
 | GET | `/api/models` | the models a flight can be processed with |
@@ -110,6 +112,10 @@ Every route but `/api/health` and the two local stand-ins needs a signed-in user
   expected outputs. Its tests (`tests/test_pipeline.py`, `tests/test_process.py`)
   need the processing libraries and are skipped without them:
   `pip install --index-url https://download.pytorch.org/whl/cpu torch==2.14.1 torchvision==0.29.1 && pip install -r requirements-process.txt`.
-- **Reviews aren't stored.** Flagged plots are `pending` and the rest `passed`; the
-  Reviewer's accept/reject and mask corrections (the design's correction layer)
-  come next.
+- **Reviews live beside results, not in them.** A result version never changes.
+  Accept and Reject (`app/review.py`) and brush corrections (`app/corrections.py`)
+  are kept per plot in Firestore and merged into every read of a result. Every
+  process run lays the flight's brush strokes onto the canopy before the
+  watershed (`app/pipeline/brush.py`), so the Reviewer's Recompute is an ordinary
+  run that reuses the canopy map. A plot measured with its strokes reads as
+  accepted with an edit ("Corrected") until someone decides on that version.

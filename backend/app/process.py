@@ -14,6 +14,7 @@ runs app/pipeline, and writes under the flight's prefix:
     results/v<n>/assignment.tif  which plot each canopy pixel went to: a plot's
                                  `label`, NO_PLOT if none, 0 where there is no canopy
     results/v<n>/run.json        inputs and their hashes, model, settings, timings
+    results/v<n>/corrections.json  the reviewers' brush strokes this run applied
 
 then a `results` record in Firestore (summary, file keys, model, settings) and
 points the flight at it. Every run is a new version n: nothing is overwritten,
@@ -22,8 +23,10 @@ so two runs can be compared and an export always names the version it came from.
 The probability raster is keyed by the model, the COG and the field it covers.
 A rerun with all three unchanged (a different grid nudge inside the same field
 is a different field) reuses it, and skips the model: the watershed alone takes
-seconds. That is the design's split between predict and watershed, ready for the
-correction layer that will rerun only the watershed.
+seconds. That is the design's split between predict and watershed, and what
+makes a reviewer's corrections cheap to apply: every run lays the flight's
+brush strokes (app/corrections.py) onto the canopy before splitting it, so
+"Recompute" in the Reviewer is a run like any other.
 
 Failures are written on the flight (`processing.error`, `status: failed`) and
 never raise out of `process_flight`, so the flight page always says what happened.
@@ -44,7 +47,7 @@ from typing import Any
 
 import numpy as np
 
-from . import review
+from . import corrections, review
 from .db import Repo, utcnow
 from .model_registry import BASE_MODELS, ModelSpec, UnknownModel, resolve
 from .storage import ObjectStore
@@ -309,19 +312,26 @@ def process_flight(flight_id: str, repo: Repo, store: ObjectStore, *, source_dir
             progress.stage("assigning canopy to plots", 85)
             t0 = time.time()
             ws_settings = WatershedSettings()
-            result = assign_canopy(prob, valid, field.transform, grid.plots, ws_settings)
+            edits = repo.list_corrections(flight_id)
+            painted = {r["plotId"]: r for r in edits if r.get("strokes")}
+            result = assign_canopy(prob, valid, field.transform, grid.plots, ws_settings, corrections.for_pipeline(edits) or None)
             timings["assignSeconds"] = round(time.time() - t0, 1)
             warnings.extend(result.messages)
             n = len(result.plots)
             confidence = report.plot_confidence(prob, valid, result.boxes, n)
             date = flight.get("flightDate") or ""
             rows = report.plot_rows(result, field.pixel_area_cm2, confidence, date=date, site=flight.get("trialId", ""))
+            for row in rows:
+                if row["plotId"] in painted:
+                    rec = painted[row["plotId"]]
+                    row["corrected"] = {"by": rec.get("by"), "at": rec.get("at"), "revision": rec.get("revision")}
             if not rows:
                 raise ProcessError("No plot in the grid falls on the orthophoto. Check the grid is for this field and date.")
             outside = n - len(rows)
             if outside:
                 warnings.append(f"{outside} plots fall outside the orthophoto and have no result.")
             summary = report.summarize(rows, result, field.pixel_area_cm2)
+            summary["corrected"] = sum(1 for row in rows if row.get("corrected"))
 
             # 3. write the outputs
             progress.stage("writing results", 95)
@@ -334,6 +344,10 @@ def process_flight(flight_id: str, repo: Repo, store: ObjectStore, *, source_dir
                 "metadata": f"{prefix}/run.json",
                 "probability": prob_key,
             }
+            applied = corrections.snapshot(edits)
+            if edits:
+                files["corrections"] = f"{prefix}/corrections.json"
+                _put_bytes(store, files["corrections"], json.dumps(applied["plots"], separators=(",", ":")).encode(), "application/json")
             _put_bytes(store, files["plots"], json.dumps(rows, separators=(",", ":")).encode(), "application/json")
             csv_text = report.to_csv(rows, date=date, model_id=spec.id, model_version=spec.version, result_version=version)
             _put_bytes(store, files["csv"], csv_text.encode(), "text/csv")
@@ -391,6 +405,7 @@ def process_flight(flight_id: str, repo: Repo, store: ObjectStore, *, source_dir
             inputs = {
                 "cog": {"key": cog["key"], "bytes": cog.get("bytes")},
                 "files": [{"role": f["role"], "name": f["name"], "md5": f.get("md5"), "bytes": f.get("bytes")} for f in flight.get("files", [])],
+                "corrections": {"plots": len(painted), "sha256": applied["sha256"]},
             }
             metadata = {
                 "flightId": flight_id,
@@ -426,6 +441,9 @@ def process_flight(flight_id: str, repo: Repo, store: ObjectStore, *, source_dir
             "files": files,
             # What the browser needs to draw a plot (app/schemas.py, ResultLayers).
             "layers": {"noPlotValue": NO_PLOT, "plotBoxes": True},
+            # Which revision of each plot's brush strokes went in, so the Reviewer
+            # can tell strokes saved since (app/corrections.py, pending).
+            "corrections": {"applied": {r["plotId"]: r.get("revision") for r in edits}, "plots": len(painted), "sha256": applied["sha256"]},
         }
         repo.create_result(doc)
         # Decisions made on an earlier version carry over to plots this run

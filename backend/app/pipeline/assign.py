@@ -21,6 +21,12 @@ except the field boundary (layer 3), which the lab turned off:
    plot's. A neighbour that really owns it keeps it, and the plot's report says
    how much it lost.
 
+A reviewer's corrections (app/pipeline/brush.py), when there are any, go in
+around these steps: erased pixels aren't canopy, and pixels painted for a plot
+are canopy before the flood and that plot's after it, past its reach limit
+too. Everything else floods as before, so a neighbour's number can move when a
+plot's canopy is corrected; the run measures every plot again.
+
 The numbers each plot gets (box, assigned, cut by the reach limit, lost to a
 neighbour) are the ones the research CSV carried, so a result can be checked
 against that pipeline column by column.
@@ -32,6 +38,7 @@ from dataclasses import asdict, dataclass, field
 
 import numpy as np
 
+from .brush import PlotStrokes, lay_strokes
 from .grid import Plot
 
 
@@ -154,10 +161,18 @@ def touching_pairs(lab: np.ndarray) -> set[tuple[int, int]]:
 
 
 # ---------------------------------------------------------------------------
-def assign_canopy(prob: np.ndarray, valid: np.ndarray, transform, plots: list[Plot], settings: WatershedSettings = WatershedSettings()) -> Assignment:
+def assign_canopy(
+    prob: np.ndarray,
+    valid: np.ndarray,
+    transform,
+    plots: list[Plot],
+    settings: WatershedSettings = WatershedSettings(),
+    corrections: list[PlotStrokes] | None = None,
+) -> Assignment:
     """Assigns the field's canopy to plots. `prob` is the uint8 probability raster,
     `valid` where the orthophoto has data, `transform` their shared grid, and
-    `plots` the grid in that grid's CRS."""
+    `plots` the grid in that grid's CRS. `corrections` are reviewers' brush
+    strokes, by plot."""
     import shapely
     from rasterio.features import rasterize
     from scipy import ndimage
@@ -183,6 +198,17 @@ def assign_canopy(prob: np.ndarray, valid: np.ndarray, transform, plots: list[Pl
         geoms.append(plot.geometry)
         shapes.append((plot.geometry, len(reported)))
     n = len(reported)
+
+    # corrections: erased pixels aren't canopy; painted ones are, and are claimed
+    claim = None
+    if corrections:
+        painted = lay_strokes(corrections, {p.plot_id: k for k, p in enumerate(reported, start=1)}, transform, (H, W))
+        if painted:
+            claim = np.where(valid, painted.claim, 0).astype(np.uint16)
+            canopy |= claim > 0
+            canopy &= ~painted.erase
+        del painted
+
     labels = (
         rasterize(shapes, out_shape=(H, W), transform=transform, fill=0, all_touched=False, dtype="int32")
         if shapes
@@ -278,6 +304,8 @@ def assign_canopy(prob: np.ndarray, valid: np.ndarray, transform, plots: list[Pl
                 box = flood_labels[r0:r1, c0:c1] == k
                 beyond = ndimage.distance_transform_edt(~box) > reach_px
             drop = (sub == k) & beyond
+            if claim is not None:
+                drop &= claim[r0:r1, c0:c1] != k  # painted for this plot: its own, however far
             cut_px[k] = int(drop.sum())
             sub[drop] = 0
         # anything of plot k left outside its padded window is beyond reach too
@@ -289,6 +317,8 @@ def assign_canopy(prob: np.ndarray, valid: np.ndarray, transform, plots: list[Pl
             c0, c1 = max(0, sl[1].start - pad), min(W, sl[1].stop + pad)
             far[r0:r1, c0:c1] &= ws[r0:r1, c0:c1] != k
         stray = far & (ws > 0)
+        if claim is not None:
+            stray &= claim != ws
         if stray.any():
             cut_px += np.bincount(ws[stray], minlength=n_all + 1)[: n_all + 1]
             ws[stray] = 0
@@ -300,6 +330,12 @@ def assign_canopy(prob: np.ndarray, valid: np.ndarray, transform, plots: list[Pl
         blank_held_px = int(ghost_px.sum())
         ws[ghost_px] = 0
     cut_px = cut_px[: n + 1]
+
+    # painted canopy is the plot's it was painted for, whoever the flood gave it to
+    if claim is not None:
+        owned = claim > 0
+        ws[owned] = claim[owned]
+        del owned, claim
 
     # 6. box canopy no real plot ended up with stays with the box's owner
     orphan = canopy & (ws == 0) & (labels > 0)
