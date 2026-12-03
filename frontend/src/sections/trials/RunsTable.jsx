@@ -6,6 +6,7 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
+import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -16,11 +17,13 @@ import TableRow from '@mui/material/TableRow';
 import LinearProgress from '@mui/material/LinearProgress';
 
 // project imports
+import { isWorking } from 'api/trials';
 import FlightStatusChip from 'sections/trials/FlightStatusChip';
 import { FlightUploadStatus } from 'sections/trials/FlightUpload';
 
 // assets
 import CloudUploadOutlined from '@ant-design/icons/CloudUploadOutlined';
+import DownloadOutlined from '@ant-design/icons/DownloadOutlined';
 import PlusOutlined from '@ant-design/icons/PlusOutlined';
 import WarningOutlined from '@ant-design/icons/WarningOutlined';
 
@@ -56,7 +59,7 @@ export function sourceLabel(flight) {
  * a breeder coming back on Monday wants to know how many plots owe them
  * attention, not what percentage of the batch has finished processing.
  */
-export default function RunsTable({ runs = [], highlightId = null, onOpenRun, onReviewRun, onNewRun }) {
+export default function RunsTable({ runs = [], highlightId = null, onOpenRun, onReviewRun, onDownloadRun, onNewRun }) {
   if (!runs.length) {
     return (
       <Stack sx={(theme) => ({ ...frame(theme), alignItems: 'center', gap: 1.5, py: 8, px: 3 })}>
@@ -154,11 +157,26 @@ export default function RunsTable({ runs = [], highlightId = null, onOpenRun, on
                   {run.meanCover == null ? '—' : `${run.meanCover.toFixed(1)}%`}
                 </TableCell>
                 <TableCell align="right" onClick={(event) => event.stopPropagation()}>
-                  {run.status === 'complete' && (
-                    <Button size="small" color={run.flagged > 0 ? 'primary' : 'secondary'} onClick={() => onReviewRun?.(run)}>
-                      {run.flagged > 0 ? 'Review' : 'View'}
-                    </Button>
-                  )}
+                  <Stack direction="row" sx={{ gap: 0.5, alignItems: 'center', justifyContent: 'flex-end' }}>
+                    {/* the current version's CIRAD CSV; not while a job is still writing the flight */}
+                    {run.result && run.status !== 'awaiting_upload' && !isWorking(run) && onDownloadRun && (
+                      <Tooltip title="Export CSV">
+                        <IconButton
+                          size="small"
+                          color="secondary"
+                          aria-label={`Download canopy CSV for ${run.flightDate}`}
+                          onClick={() => onDownloadRun(run)}
+                        >
+                          <DownloadOutlined />
+                        </IconButton>
+                      </Tooltip>
+                    )}
+                    {run.status === 'complete' && (
+                      <Button size="small" color={run.flagged > 0 ? 'primary' : 'secondary'} onClick={() => onReviewRun?.(run)}>
+                        {run.flagged > 0 ? 'Review' : 'View'}
+                      </Button>
+                    )}
+                  </Stack>
                 </TableCell>
               </TableRow>
             );
@@ -174,5 +192,6 @@ RunsTable.propTypes = {
   highlightId: PropTypes.string,
   onOpenRun: PropTypes.func,
   onReviewRun: PropTypes.func,
+  onDownloadRun: PropTypes.func,
   onNewRun: PropTypes.func
 };

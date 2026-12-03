@@ -1,5 +1,6 @@
 // project imports
 import { expireSession, getIdToken } from './auth';
+import { filenameFromDisposition } from './filename';
 
 // ==============================|| API CLIENT ||============================== //
 
@@ -86,8 +87,10 @@ export async function apiFetch(path, { method = 'GET', json, headers, ...rest } 
  * fetched with the token and handed to the browser as a download. It passes through
  * memory, and through the API, which streams at most 32 MiB (Cloud Run's response
  * limit); larger files will get short-lived download URLs from the API instead.
+ * The file is saved under the name the server gives in Content-Disposition, or
+ * under `fallbackName` when the response names none.
  */
-export async function apiDownload(path, filename) {
+export async function apiDownload(path, fallbackName) {
   const response = await fetchWithToken(path, (auth) => ({ headers: auth }));
   if (!response.ok) {
     const body = parseBody(await response.text());
@@ -96,7 +99,7 @@ export async function apiDownload(path, filename) {
   const url = URL.createObjectURL(await response.blob());
   const link = document.createElement('a');
   link.href = url;
-  link.download = filename;
+  link.download = filenameFromDisposition(response.headers.get('content-disposition')) || fallbackName;
   document.body.appendChild(link);
   link.click();
   link.remove();

@@ -147,10 +147,70 @@ def test_csv_and_overlay_download(client, repo, store, trial):
     csv = client.get(path(trial, flight, "/results/csv"))
     assert csv.status_code == 200 and csv.text.startswith("file,row")
     assert csv.headers["content-type"].startswith("text/csv")
-    assert f'attachment; filename="{trial["id"]}_2026-08-20_canopy_v1.csv"' == csv.headers["content-disposition"]
+    assert 'attachment; filename="CanopyEstimate_Guadeloupe_2026-08-20_v1_full.csv"' == csv.headers["content-disposition"]
     picture = client.get(path(trial, flight, "/results/overlay"))
     assert picture.status_code == 200 and picture.headers["content-type"] == "image/webp"
     assert picture.headers["content-length"] == str(len(b"RIFF....WEBP"))
+
+
+def test_the_full_csv_is_the_default_and_unchanged(client, repo, store, trial):
+    flight = repo.get_flight_unscoped(ready(client, repo, trial)["id"])
+    store_result(repo, store, flight, 1)
+    default = client.get(path(trial, flight, "/results/csv"))
+    assert default.content == b"file,row,review,reviewed_by,reviewed_at\nr1_c1,1,,,\n"
+    assert client.get(path(trial, flight, "/results/csv?format=full")).content == default.content
+
+
+def roujol(client):
+    """A trial whose site has a space, as users enter it."""
+    r = client.post("/api/trials", json={"name": "TEST-RoujolA", "crop": "Yam", "site": "Roujol A", "season": "2024"})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_the_cirad_csv_names_the_trial_and_site(client, repo, store):
+    trial = roujol(client)
+    flight = repo.get_flight_unscoped(ready(client, repo, trial)["id"])
+    doc = store_result(repo, store, flight, 1)
+    store.put(doc["files"]["csv"], io.BytesIO(b"file,row,col,genotype,canopy_area_cm2,canopy_area_m2,plot_id\nr1_c1_5,1,1,5,15690.9,1.5691,1-1\n"))
+    r = client.get(path(trial, flight, "/results/csv?format=cirad"))
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+    assert 'attachment; filename="CanopyEstimate_RoujolA_2026-08-20_v1.csv"' == r.headers["content-disposition"]
+    assert r.content.decode("utf-8-sig").splitlines()[1] == "TEST-RoujolA,Roujol A,2026-08-20,1,1,5,15690.9,1.5691,passed"
+    assert r.headers["content-length"] == str(len(r.content))
+
+
+def test_the_csv_file_names_carry_the_site_the_version_and_the_format(client, repo, store):
+    trial = roujol(client)
+    flight = repo.get_flight_unscoped(ready(client, repo, trial)["id"])
+    store_result(repo, store, flight, 6)
+    cirad = client.get(path(trial, flight, "/results/csv?format=cirad"))
+    full = client.get(path(trial, flight, "/results/csv?format=full"))
+    assert cirad.headers["content-disposition"] == 'attachment; filename="CanopyEstimate_RoujolA_2026-08-20_v6.csv"'
+    assert full.headers["content-disposition"] == 'attachment; filename="CanopyEstimate_RoujolA_2026-08-20_v6_full.csv"'
+
+
+def test_the_cirad_csv_without_a_version_is_the_current_one(client, repo, store, trial):
+    flight = repo.get_flight_unscoped(ready(client, repo, trial)["id"])
+    for version in (1, 2):
+        doc = store_result(repo, store, flight, version, current=version == 2)
+        store.put(doc["files"]["csv"], io.BytesIO(f"row,col,canopy_area_cm2,plot_id\n1,1,{version}00.0,1-1\n".encode()))
+    r = client.get(path(trial, flight, "/results/csv?format=cirad"))
+    assert r.headers["content-disposition"] == 'attachment; filename="CanopyEstimate_Guadeloupe_2026-08-20_v2.csv"'
+    assert r.content.decode("utf-8-sig").splitlines()[1].split(",")[6] == "200.0"
+
+
+def test_an_unknown_csv_format_is_refused(client, repo, store, trial):
+    flight = repo.get_flight_unscoped(ready(client, repo, trial)["id"])
+    store_result(repo, store, flight, 1)
+    assert client.get(path(trial, flight, "/results/csv?format=xyz")).status_code == 422
+
+
+def test_only_the_cirad_csv_starts_with_a_bom(client, repo, store, trial):
+    flight = repo.get_flight_unscoped(ready(client, repo, trial)["id"])
+    store_result(repo, store, flight, 1)
+    assert client.get(path(trial, flight, "/results/csv?format=cirad")).content.startswith(b"\xef\xbb\xbfTrial,")
+    assert client.get(path(trial, flight, "/results/csv?format=full")).content.startswith(b"file,")
 
 
 def test_another_accounts_results_are_not_found(client, repo, store, trial):
@@ -159,6 +219,7 @@ def test_another_accounts_results_are_not_found(client, repo, store, trial):
     repo.update_flight(flight["id"], {"accountId": "someone-else"})
     assert client.get(path(trial, flight, "/results")).status_code == 404
     assert client.get(path(trial, flight, "/results/csv")).status_code == 404
+    assert client.get(path(trial, flight, "/results/csv?format=cirad")).status_code == 404
 
 
 def test_the_models_list_names_the_default(client):

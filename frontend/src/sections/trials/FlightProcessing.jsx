@@ -5,7 +5,9 @@ import { useEffect, useState } from 'react';
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import ButtonGroup from '@mui/material/ButtonGroup';
 import LinearProgress from '@mui/material/LinearProgress';
+import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 import Select from '@mui/material/Select';
 import Skeleton from '@mui/material/Skeleton';
@@ -19,6 +21,7 @@ import { NESTED_PANEL_FRAMED } from 'sections/trials/surfaces';
 import formatRelative from 'utils/formatRelative';
 
 // assets
+import DownOutlined from '@ant-design/icons/DownOutlined';
 import DownloadOutlined from '@ant-design/icons/DownloadOutlined';
 import PlayCircleOutlined from '@ant-design/icons/PlayCircleOutlined';
 import ReloadOutlined from '@ant-design/icons/ReloadOutlined';
@@ -39,6 +42,7 @@ const resultsBase = (trialId, flightId) => `${flightsKey(trialId)}/${flightId}/r
 export default function FlightProcessing({ trialId, flight, results, versions = [], onVersionChange, onChanged }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const [csvMenu, setCsvMenu] = useState(null);
 
   const processing = flight.processing;
   const state = processing?.state;
@@ -60,12 +64,14 @@ export default function FlightProcessing({ trialId, flight, results, versions = 
     }
   };
 
-  const downloadCsv = async () => {
+  // format: 'cirad' (the main download) or 'full' (every column the result stores)
+  const downloadCsv = async (format) => {
     setError(null);
     try {
+      // the server names the file; this is only for a response that names none
       await apiDownload(
-        `${resultsBase(trialId, flight.id)}/csv?version=${results.version}`,
-        `${trialId}_${flight.flightDate}_canopy_v${results.version}.csv`
+        `${resultsBase(trialId, flight.id)}/csv?version=${results.version}&format=${format}`,
+        `CanopyEstimate_${flight.flightDate}_v${results.version}${format === 'full' ? '_full' : ''}.csv`
       );
     } catch (err) {
       setError(`Couldn’t download the CSV: ${err.message}`);
@@ -161,9 +167,26 @@ export default function FlightProcessing({ trialId, flight, results, versions = 
           </Select>
         )}
         {results && (
-          <Button color="secondary" startIcon={<DownloadOutlined />} onClick={downloadCsv}>
-            CSV
-          </Button>
+          <>
+            <ButtonGroup variant="contained">
+              <Button startIcon={<DownloadOutlined />} onClick={() => downloadCsv('cirad')}>
+                Export CSV
+              </Button>
+              <Button aria-label="More CSV formats" onClick={(event) => setCsvMenu(event.currentTarget)}>
+                <DownOutlined style={{ fontSize: '0.7rem' }} />
+              </Button>
+            </ButtonGroup>
+            <Menu anchorEl={csvMenu} open={Boolean(csvMenu)} onClose={() => setCsvMenu(null)}>
+              <MenuItem
+                onClick={() => {
+                  setCsvMenu(null);
+                  downloadCsv('full');
+                }}
+              >
+                Full CSV
+              </MenuItem>
+            </Menu>
+          </>
         )}
         {action}
       </Stack>

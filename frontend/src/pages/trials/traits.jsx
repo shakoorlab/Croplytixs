@@ -113,7 +113,7 @@ export default function TrialTraits() {
   const exportCsv = () => {
     const slug = (trial?.name || trialId).toLowerCase().replace(/[^a-z0-9]+/g, '-');
     downloadText(
-      `${slug}-traits-${resultSet.label.replace(/[^a-z0-9.]+/gi, '-')}.csv`,
+      `Traits_${slug}-${resultSet.label.replace(/[^a-z0-9.]+/gi, '-')}.csv`,
       traitsToCsv(series, { trialName: trial?.name || trialId })
     );
   };
@@ -135,7 +135,7 @@ export default function TrialTraits() {
                 </span>
               </Tooltip>
               <Button variant="contained" startIcon={<DownloadOutlined />} onClick={exportCsv} disabled={!dates.length}>
-                Export CSV
+                Export Traits CSV
               </Button>
             </Stack>
           }
