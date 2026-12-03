@@ -90,6 +90,14 @@ def merge(plots: list[dict], records: list[dict], version: int) -> list[dict]:
     return out
 
 
+def review_fields(plot: dict) -> dict:
+    """A merged plot's review, as the CSV exports write it: `review` (accepted,
+    corrected, rejected, pending or passed), and who decided and when."""
+    standing = plot.get("decision") if plot.get("qc") in DECISIONS else None
+    status = "corrected" if plot.get("qc") == "accepted" and (standing or {}).get("edited") else plot.get("qc", "")
+    return {"review": status, "reviewed_by": (standing or {}).get("by") or "", "reviewed_at": (standing or {}).get("at") or ""}
+
+
 def summarize(summary: dict, plots: list[dict]) -> dict:
     """The model's summary with the review counts recounted from merged plots."""
     pending = [p for p in plots if p.get("qc") == "pending"]

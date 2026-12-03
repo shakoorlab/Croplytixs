@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 
 // material-ui
@@ -13,7 +14,8 @@ import LinearProgress from '@mui/material/LinearProgress';
 import PageHeader from 'components/PageHeader';
 import TrialTabs from 'sections/trials/TrialTabs';
 import RunsTable from 'sections/trials/RunsTable';
-import { trialSubtitle, useFlights, useTrial } from 'api/trials';
+import { apiDownload } from 'api/client';
+import { flightsKey, trialSubtitle, useFlights, useTrial } from 'api/trials';
 
 // assets
 import PlusOutlined from '@ant-design/icons/PlusOutlined';
@@ -35,6 +37,17 @@ export default function TrialRuns() {
   const { data: runs, error: runsError, isLoading: runsLoading, mutate } = useFlights(trialId);
   const flagged = (runs || []).reduce((sum, run) => sum + (run.flagged || 0), 0);
   const uploadedRun = uploaded && runs?.find((run) => run.id === uploaded.id);
+  const [downloadError, setDownloadError] = useState(null);
+
+  // The current version's CIRAD CSV: no version, so the server picks the current one and names the file.
+  const downloadCsv = async (run) => {
+    setDownloadError(null);
+    try {
+      await apiDownload(`${flightsKey(trialId)}/${run.id}/results/csv?format=cirad`, `CanopyEstimate_${run.flightDate}.csv`);
+    } catch (err) {
+      setDownloadError(`Couldn’t download the CSV: ${err.message}`);
+    }
+  };
 
   const crumbs = [
     { label: 'Croplytix', to: '/' },
@@ -131,6 +144,11 @@ export default function TrialRuns() {
             </Alert>
           )}
           {runsLoading && <LinearProgress sx={{ height: 2, mb: 2 }} />}
+          {downloadError && (
+            <Typography variant="caption" color="error.main" role="alert" component="div" sx={{ mb: 1.5 }}>
+              {downloadError}
+            </Typography>
+          )}
 
           {/* only once the list has arrived — "No flights yet" is a claim, not a placeholder */}
           {runs && (
@@ -140,6 +158,7 @@ export default function TrialRuns() {
               onNewRun={goToUpload}
               onOpenRun={(run) => navigate(`/trials/${trial.id}/flights/${run.id}`)}
               onReviewRun={(run) => navigate(`/trials/${trial.id}/review?flight=${run.id}`)}
+              onDownloadRun={downloadCsv}
             />
           )}
 

@@ -44,8 +44,9 @@ import re
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
+from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from ..auth import User, current_account, current_user
@@ -55,7 +56,7 @@ from ..ids import flight_id as new_flight_id
 from ..ids import safe_filename
 from ..jobs import has_plot_grid, queue_processing, queued, start_ingest, start_processing
 from ..model_registry import UnknownModel, resolve
-from .. import corrections, review
+from .. import corrections, export, review
 from ..schemas import (
     CorrectionRequest,
     CorrectionSaved,
@@ -692,14 +693,16 @@ def download_results_csv(
     trial_id: str,
     flight_id: str,
     version: int | None = None,
+    fmt: Literal["cirad", "full"] = Query("full", alias="format"),
     account: str = Depends(current_account),
     repo: Repo = Depends(get_repo),
     store: ObjectStore = Depends(get_store),
 ):
-    """The result as CSV: the research pipeline's columns, then the platform's,
-    then the review: `review` (accepted, corrected, rejected, pending or
-    passed), who and when. A corrected plot's numbers are the ones measured
-    with its brush strokes."""
+    """The result as CSV. `format=full` (the default): the research pipeline's
+    columns, then the platform's, then the review: `review` (accepted,
+    corrected, rejected, pending or passed), who and when. `format=cirad`: the
+    CIRAD layout (app/export.py). A corrected plot's numbers are the ones
+    measured with its brush strokes."""
     flight = _require_flight(account, trial_id, flight_id, repo)
     doc = _result(flight, version, repo)
     if store.stat(doc["files"]["csv"]) is None:
@@ -707,16 +710,17 @@ def download_results_csv(
     plots, _ = _reviewed(doc, store, repo)
     by_id = {p["plotId"]: p for p in plots}
     reader = csv.DictReader(io.StringIO(b"".join(store.open(doc["files"]["csv"])).decode("utf-8")))
-    out = io.StringIO()
-    writer = csv.DictWriter(out, fieldnames=[*(reader.fieldnames or []), "review", "reviewed_by", "reviewed_at"], lineterminator="\n")
-    writer.writeheader()
-    for row in reader:
-        plot = by_id.get(row.get("plot_id"), {})
-        standing = plot.get("decision") if plot.get("qc") in review.DECISIONS else None
-        status = "corrected" if plot.get("qc") == "accepted" and (standing or {}).get("edited") else plot.get("qc", "")
-        writer.writerow({**row, "review": status, "reviewed_by": (standing or {}).get("by") or "", "reviewed_at": (standing or {}).get("at") or ""})
-    data = out.getvalue().encode("utf-8")
-    name = _export_name(flight, doc["version"], ".csv")
+    trial = repo.get_trial(account, trial_id) or {}
+    name = export.canopy_filename(trial.get("site"), trial_id, flight.get("flightDate", ""), doc["version"], full=fmt == "full")
+    if fmt == "cirad":
+        data = export.cirad_csv(reader, by_id, trial=trial.get("name", ""), site=trial.get("site", ""), flight_date=flight.get("flightDate", ""))
+    else:
+        out = io.StringIO()
+        writer = csv.DictWriter(out, fieldnames=[*(reader.fieldnames or []), "review", "reviewed_by", "reviewed_at"], lineterminator="\n")
+        writer.writeheader()
+        for row in reader:
+            writer.writerow({**row, **review.review_fields(by_id.get(row.get("plot_id"), {}))})
+        data = out.getvalue().encode("utf-8")
     return Response(
         data,
         media_type="text/csv; charset=utf-8",
