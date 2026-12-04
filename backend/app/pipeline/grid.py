@@ -166,7 +166,10 @@ def read_plots(shapefile_path, crs, *, mapping: dict | None = None, offset: dict
     columns = [c for c in gdf.columns if c != "geometry"]
     if not mapping or not any(mapping.get(key) for key in ("plot_id", "row", "col")):
         mapping = guess_mapping(columns)
-    gdf = gdf.to_crs(crs)
+    try:
+        gdf = gdf.to_crs(crs)
+    except Exception as exc:
+        raise GridError("The plot grid could not be converted to the orthophoto's coordinate system.") from exc
     if offset and any(offset.get(k) for k in ("dxCm", "dyCm", "rotDeg")):
         gdf["geometry"] = [nudge(g, offset, centre) if g is not None else g for g in gdf.geometry]
 

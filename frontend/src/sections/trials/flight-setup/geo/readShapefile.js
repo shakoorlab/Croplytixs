@@ -35,9 +35,9 @@ function ringsOf(geometry) {
  *
  * That last part is the whole trick. shpjs reprojects to WGS84 by default, which
  * would then have to be projected back into the ortho's CRS to draw. Passing no
- * transform to `parseShp` keeps the native coordinates, and since the ortho and
- * shapefile CRS must match anyway (the run is blocked otherwise), those
- * coordinates drop straight through the ortho's inverse transform.
+ * transform to `parseShp` keeps the native coordinates. When the shapefile's CRS
+ * is the ortho's, they drop straight through the ortho's inverse transform;
+ * otherwise they are converted first (gridCrs.js), from the .prj's CRS.
  *
  * A zipped shapefile has no such escape hatch — `parseZip` always reprojects —
  * so that path returns WGS84 and reports it, and the caller reprojects.
