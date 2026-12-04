@@ -16,7 +16,7 @@ const rgb = (colour) => `rgb(${colour.join(',')})`;
 const NONE = [];
 const round = (value) => Math.round(value * 1000) / 1000; // map units are metres: to the millimetre
 
-function Swatch({ colour, outline = false, dashed = false, children }) {
+export function Swatch({ colour, outline = false, dashed = false, children }) {
   return (
     <Stack direction="row" sx={{ alignItems: 'center', gap: 0.75 }}>
       <Box

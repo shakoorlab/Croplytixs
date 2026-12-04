@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 // material-ui
@@ -24,6 +24,9 @@ import { processFlight } from 'api/trials';
 import formatRelative from 'utils/formatRelative';
 import QcChip from 'sections/trials/QcChip';
 import PlotView from 'sections/trials/reviewer/PlotView';
+import FieldView from 'sections/trials/reviewer/FieldView';
+import { jumpTo } from 'sections/trials/reviewer/fieldGeometry';
+import { formatNumber } from 'sections/trials/plotEstimate';
 
 // assets
 import CheckOutlined from '@ant-design/icons/CheckOutlined';
@@ -33,6 +36,7 @@ import UndoOutlined from '@ant-design/icons/UndoOutlined';
 import ClearOutlined from '@ant-design/icons/ClearOutlined';
 import EyeOutlined from '@ant-design/icons/EyeOutlined';
 import ReloadOutlined from '@ant-design/icons/ReloadOutlined';
+import AppstoreOutlined from '@ant-design/icons/AppstoreOutlined';
 
 const mono = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' };
 const NONE = [];
@@ -45,7 +49,7 @@ const BRUSH_CM = [2, 4, 6, 10, 15, 20, 30, 45, 60];
 const DEFAULT_BRUSH = 3;
 const WORKING = ['queued', 'running'];
 
-const fmtArea = (cm2) => `${Math.round(cm2).toLocaleString('en-US').replace(/,/g, ' ')} cm²`;
+const fmtArea = (cm2) => `${formatNumber(cm2)} cm²`;
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 function queueFor(plots, mode) {
@@ -161,6 +165,9 @@ export default function Reviewer() {
   const [tool, setTool] = useState(null); // 'add' | 'erase' | null: the brush is down
   const [brushIndex, setBrushIndex] = useState(DEFAULT_BRUSH);
   const [starting, setStarting] = useState(false);
+  // The whole field over the plot view: while it is open the brush and the plot keys rest.
+  const [fullView, setFullView] = useState(false);
+  const fullViewButtonRef = useRef(null);
 
   const current = queue && !done ? plotsById[queue[index]] : null;
   const nextPlot = queue && !done && index < queue.length - 1 ? plotsById[queue[index + 1]] : null;
@@ -176,6 +183,24 @@ export default function Reviewer() {
   const run = flight?.processing || {};
   const working = WORKING.includes(run.state);
   const runFailed = run.state === 'failed' && (run.version || 0) > (flight?.results?.version || 0);
+
+  const canFullView = Boolean(links?.view?.url);
+  const closeFullView = useCallback(() => {
+    setFullView(false);
+    fullViewButtonRef.current?.focus();
+  }, []);
+  // A plot picked on the field: its place in the queue, or a place right after this one.
+  const pickPlot = useCallback(
+    (plotId) => {
+      if (!queue) return;
+      const next = jumpTo(queue, index, plotId);
+      if (next.queue !== queue) setQueue(next.queue);
+      setIndex(next.index);
+      setDone(false);
+      closeFullView();
+    },
+    [queue, index, closeFullView]
+  );
 
   const exit = useCallback(() => navigate(`/trials/${trialId}/review?flight=${flightId || ''}`), [navigate, trialId, flightId]);
 
@@ -251,13 +276,19 @@ export default function Reviewer() {
       if (typing(event)) return;
       const key = event.key;
       if (key === 'Escape') {
-        if (tool) setTool(null);
+        if (fullView) closeFullView();
+        else if (tool) setTool(null);
         else exit();
+      } else if (fullView) {
+        // Only F and Esc while the field is open: the plot keys, ⌘Z included, rest.
+        if (!(event.metaKey || event.ctrlKey || event.altKey) && (key === 'f' || key === 'F')) closeFullView();
       } else if ((event.metaKey || event.ctrlKey) && key.toLowerCase() === 'z') {
         event.preventDefault();
         undoStroke();
       } else if (event.metaKey || event.ctrlKey || event.altKey) {
         // leave the browser's own shortcuts alone
+      } else if (key === 'f' || key === 'F') {
+        if (canFullView) setFullView(true);
       } else if (key === 'ArrowRight') {
         if (queue && index < queue.length - 1) setIndex(index + 1);
       } else if (key === 'ArrowLeft') {
@@ -295,7 +326,7 @@ export default function Reviewer() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [exit, queue, index, tool, undoStroke, accept, reject, clearDecision]);
+  }, [exit, queue, index, tool, fullView, canFullView, closeFullView, undoStroke, accept, reject, clearDecision]);
 
   // ---- session tally (what this browser did since entering) ----
   const tally = useMemo(() => {
@@ -416,6 +447,20 @@ export default function Reviewer() {
           {trial?.name} · {flight.flightDate} · {flight.model} · result v{flight.results.version}
         </Typography>
         <Box sx={{ flex: 1 }} />
+        {canFullView && (
+          <Button
+            ref={fullViewButtonRef}
+            size="small"
+            variant={fullView ? 'contained' : 'outlined'}
+            color="secondary"
+            startIcon={<AppstoreOutlined />}
+            onClick={() => (fullView ? closeFullView() : setFullView(true))}
+            aria-label="Full view of the field"
+            aria-pressed={fullView}
+          >
+            Full view <Box sx={{ ml: 1 }}>{<Key>F</Key>}</Box>
+          </Button>
+        )}
         <Typography variant="caption" color="text.secondary">
           <Key>Esc</Key> to exit
         </Typography>
@@ -425,7 +470,7 @@ export default function Reviewer() {
       </Stack>
 
       {/* ---- body ---- */}
-      <Box sx={{ flex: 1, display: 'flex', minHeight: 0 }}>
+      <Box sx={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
         {/* queue */}
         <Stack sx={{ width: 200, borderRight: '1px solid', borderColor: 'divider', overflowY: 'auto', bgcolor: 'background.paper' }}>
           {queue.map((id, i) => {
@@ -482,7 +527,8 @@ export default function Reviewer() {
         </Stack>
 
         {/* canvas */}
-        <Stack sx={{ flex: 1, minWidth: 0, alignItems: 'center', p: 2.5, gap: 2, overflow: 'auto' }}>
+        {/* Hidden, not unmounted, under the full view: the plot's picture stays loaded. */}
+        <Stack sx={{ flex: 1, minWidth: 0, alignItems: 'center', p: 2.5, gap: 2, overflow: 'auto', display: fullView ? 'none' : 'flex' }}>
           {/* Here rather than in the panel: the panel is gone once the queue is done,
               and the last plot's save can still fail. */}
           {saveError && (
@@ -608,7 +654,7 @@ export default function Reviewer() {
                   showMask={showMask}
                   opacity={opacity}
                   corrections={corrections.plots}
-                  tool={tool}
+                  tool={fullView ? null : tool}
                   brushM={BRUSH_CM[brushIndex] / 100}
                   onStroke={addStroke}
                 />
@@ -641,6 +687,22 @@ export default function Reviewer() {
             </>
           )}
         </Stack>
+
+        {fullView && (
+          // On a small screen the field covers the queue and the panel too.
+          <Box sx={{ display: 'flex', flex: 1, minWidth: 0, position: { xs: 'absolute', md: 'static' }, inset: 0, zIndex: 1 }}>
+            <FieldView
+              flightId={flight.id}
+              version={flight.results.version}
+              viewUrl={links.view.url}
+              plots={plots}
+              outlines={Boolean(links.result?.plotBoxes)}
+              currentId={current?.plotId ?? null}
+              onPick={pickPlot}
+              onClose={closeFullView}
+            />
+          </Box>
+        )}
 
         {/* panel */}
         {current && (
@@ -706,7 +768,7 @@ export default function Reviewer() {
                     color="secondary"
                     startIcon={<UndoOutlined />}
                     onClick={clearDecision}
-                    disabled={current.decision.saving}
+                    disabled={current.decision.saving || fullView}
                   >
                     Clear decision <Box sx={{ ml: 1 }}>{<Key>U</Key>}</Box>
                   </Button>
@@ -727,10 +789,10 @@ export default function Reviewer() {
                 </Typography>
                 {strokes.length > 0 && (
                   <Stack direction="row" sx={{ gap: 1 }}>
-                    <Button size="small" color="secondary" startIcon={<UndoOutlined />} onClick={undoStroke}>
+                    <Button size="small" color="secondary" startIcon={<UndoOutlined />} onClick={undoStroke} disabled={fullView}>
                       Undo stroke <Box sx={{ ml: 1 }}>{<Key>⌘Z</Key>}</Box>
                     </Button>
-                    <Button size="small" color="secondary" startIcon={<ClearOutlined />} onClick={clearStrokes}>
+                    <Button size="small" color="secondary" startIcon={<ClearOutlined />} onClick={clearStrokes} disabled={fullView}>
                       Clear strokes
                     </Button>
                   </Stack>
@@ -738,10 +800,10 @@ export default function Reviewer() {
               </Stack>
             )}
 
-            <Button variant="contained" size="large" startIcon={<CheckOutlined />} onClick={accept} fullWidth>
+            <Button variant="contained" size="large" startIcon={<CheckOutlined />} onClick={accept} disabled={fullView} fullWidth>
               Accept <Box sx={{ ml: 1 }}>{<Key>A</Key>}</Box>
             </Button>
-            <Button variant="outlined" color="error" startIcon={<CloseOutlined />} onClick={reject} fullWidth>
+            <Button variant="outlined" color="error" startIcon={<CloseOutlined />} onClick={reject} disabled={fullView} fullWidth>
               Reject <Box sx={{ ml: 1 }}>{<Key>R</Key>}</Box>
             </Button>
             <Typography variant="caption" color="text.secondary" align="center">
@@ -766,9 +828,15 @@ export default function Reviewer() {
           bgcolor: 'background.paper'
         }}
       >
-        {KEYS.filter(([key]) => VIEW_KEYS.includes(key) || (drawable && !VIEW_KEYS.includes(key))).map(([key, label]) => (
+        {KEYS.filter(([key]) =>
+          fullView
+            ? FULL_VIEW_KEYS.includes(key)
+            : key === 'F'
+              ? canFullView
+              : VIEW_KEYS.includes(key) || (drawable && !VIEW_KEYS.includes(key))
+        ).map(([key, label]) => (
           <Typography key={key} variant="caption" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-            <Key>{key}</Key> {key === 'Esc' && tool ? 'put the brush down' : label}
+            <Key>{key}</Key> {key === 'Esc' && fullView ? 'close full view' : key === 'Esc' && tool ? 'put the brush down' : label}
           </Typography>
         ))}
       </Stack>
@@ -778,8 +846,10 @@ export default function Reviewer() {
 
 // The keyboard contract, shown along the bottom: only the keys that do something
 // now. Stepping, deciding and exiting always; the picture and brush keys once
-// the plot is drawn.
+// the plot is drawn; F once the map links are in. With the full view open, only
+// F and Esc.
 const VIEW_KEYS = ['→ ←', 'A', 'R', 'U', 'Esc'];
+const FULL_VIEW_KEYS = ['F', 'Esc'];
 const KEYS = [
   ['→ ←', 'next / prev'],
   ['space', 'hold original'],
@@ -791,5 +861,6 @@ const KEYS = [
   ['[ ]', 'brush width'],
   ['⌘Z', 'undo stroke'],
   ['1–5', 'opacity'],
+  ['F', 'full view'],
   ['Esc', 'exit']
 ];
