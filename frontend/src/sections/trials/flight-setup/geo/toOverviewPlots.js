@@ -1,8 +1,5 @@
-import proj4 from 'proj4';
-
-import { applyAffine, epsgToProj4, invertAffine } from './crs';
-
-const WGS84 = '+proj=longlat +datum=WGS84 +no_defs';
+import { applyAffine, invertAffine } from './crs';
+import { GRID_CRS_ERRORS, gridConversion } from './gridCrs';
 
 /**
  * Projects shapefile polygons into the ortho's overview pixel space.
@@ -11,27 +8,31 @@ const WGS84 = '+proj=longlat +datum=WGS84 +no_defs';
  * scale) → overview pixels. Doing it in that order keeps the georeferencing
  * exact and confines the preview's downsampling to a single multiply, so the
  * grid lands where the imagery actually is rather than approximately near it.
+ *
+ * A grid in another CRS is first converted into the ortho's (gridConversion).
+ * `conversion` says how, or why it cannot be; a blocked one places no plots.
  */
 export function toOverviewPlots(ortho, shapefile, mapping = {}) {
-  if (!ortho?.affine || !shapefile?.features?.length) return { plots: [], error: null };
+  if (!ortho || !shapefile) return { plots: [], error: null, conversion: null };
+  const conversion = gridConversion(ortho, shapefile);
+  if (!ortho.affine || !shapefile.features?.length || conversion.status === 'blocked') return { plots: [], error: null, conversion };
 
   const inverse = invertAffine(ortho.affine);
-  if (!inverse) return { plots: [], error: 'The orthophoto’s transform is not invertible, so plots cannot be placed on it.' };
+  if (!inverse) return { plots: [], error: 'The orthophoto’s transform is not invertible, so plots cannot be placed on it.', conversion };
 
-  // A zipped shapefile arrives already reprojected to WGS84, so it needs
-  // bringing back into the ortho's CRS before the transform applies.
-  let toOrthoCrs = null;
-  if (shapefile.coordinateSpace === 'wgs84' && ortho.epsg && Number(ortho.epsg) !== 4326) {
-    const def = epsgToProj4(ortho.epsg);
-    if (!def) {
-      return {
-        plots: [],
-        error: `A zipped shapefile can't be placed on an EPSG:${ortho.epsg} ortho — select the .shp, .shx, .dbf and .prj files together instead, which keeps their original coordinates.`
-      };
-    }
-    const converter = proj4(WGS84, def);
-    toOrthoCrs = (x, y) => converter.forward([x, y]);
-  }
+  // Into the ortho's CRS first, when the grid is in another one. A vertex that
+  // will not convert blocks the whole grid, below.
+  let failed = false;
+  const toOrthoCrs =
+    conversion.convert &&
+    ((x, y) => {
+      try {
+        return conversion.convert(x, y);
+      } catch {
+        failed = true;
+        return [NaN, NaN];
+      }
+    });
 
   const scaleX = ortho.overviewWidth / ortho.width;
   const scaleY = ortho.overviewHeight / ortho.height;
@@ -68,7 +69,9 @@ export function toOverviewPlots(ortho, shapefile, mapping = {}) {
     })
     .filter(Boolean);
 
-  return { plots, error: null };
+  if (failed)
+    return { plots: [], error: null, conversion: { ...conversion, status: 'blocked', convert: null, error: GRID_CRS_ERRORS.failed } };
+  return { plots, error: null, conversion };
 }
 
 /**

@@ -80,8 +80,9 @@ export function insetRing(ring, insetPx) {
   });
 }
 
+// To 0.01 overview pixel: at 16x zoom that is under 0.2 screen pixel, so the boxes stay on the image.
 export function ringToPoints(ring) {
-  return ring.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  return ring.map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join(' ');
 }
 
 export function ringCentroid(ring) {

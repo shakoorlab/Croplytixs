@@ -32,6 +32,8 @@ import { NESTED_PANEL_FRAMED } from 'sections/trials/surfaces';
 import { useFlight, useFlightResults, useTrial } from 'api/trials';
 import { sourceLabel } from 'sections/trials/RunsTable';
 import formatRelative from 'utils/formatRelative';
+import { useLocalStorage } from 'hooks/useLocalStorage';
+import { formatCm2, formatM2, formatNumber, gridNumber, sortByGrid } from 'sections/trials/plotEstimate';
 
 // assets
 import SearchOutlined from '@ant-design/icons/SearchOutlined';
@@ -48,6 +50,21 @@ const FILTERS = [
   { key: 'edited', label: 'Corrected' },
   { key: 'rejected', label: 'Rejected' }
 ];
+
+// The plot table's two layouts: the canopy estimate (as the CSV has it) or every measure.
+const VIEWS = [
+  { key: 'estimate', label: 'Canopy estimate' },
+  { key: 'detailed', label: 'Detailed' }
+];
+const VIEW_KEY = 'croplytix-plot-table-view';
+
+const TOGGLE_SX = {
+  '& .MuiToggleButton-root.Mui-selected': {
+    color: 'primary.main',
+    bgcolor: 'primary.lighter',
+    borderColor: 'primary.light'
+  }
+};
 
 // ==============================|| TRIALS - FLIGHT DETAIL ||============================== //
 
@@ -66,6 +83,9 @@ export default function FlightDetail() {
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [version, setVersion] = useState(null); // null: the flight's current result
+  // Remembered per browser; anything but 'detailed' (nothing stored, an old value) is the estimate.
+  const { state: storedView, setState: setStoredView } = useLocalStorage(VIEW_KEY, 'estimate');
+  const view = storedView === 'detailed' ? 'detailed' : 'estimate';
 
   // The flight record carries a summary of its current result; the plots come
   // from `GET …/flights/{fid}/results`. Without a result, the panel shows how
@@ -91,6 +111,7 @@ export default function FlightDetail() {
       return true;
     });
   }, [plots, filter, search]);
+  const estimateRows = useMemo(() => (view === 'estimate' ? sortByGrid(rows) : NONE), [view, rows]);
 
   const crumbs = [
     { label: 'Croplytix', to: '/' },
@@ -232,15 +253,23 @@ export default function FlightDetail() {
                           size="small"
                           value={filter}
                           onChange={(event, value) => value && setFilter(value)}
-                          sx={{
-                            '& .MuiToggleButton-root.Mui-selected': {
-                              color: 'primary.main',
-                              bgcolor: 'primary.lighter',
-                              borderColor: 'primary.light'
-                            }
-                          }}
+                          sx={TOGGLE_SX}
                         >
                           {FILTERS.map((option) => (
+                            <ToggleButton key={option.key} value={option.key}>
+                              {option.label}
+                            </ToggleButton>
+                          ))}
+                        </ToggleButtonGroup>
+                        <ToggleButtonGroup
+                          exclusive
+                          size="small"
+                          value={view}
+                          onChange={(event, value) => value && setStoredView(value)}
+                          aria-label="Table layout"
+                          sx={TOGGLE_SX}
+                        >
+                          {VIEWS.map((option) => (
                             <ToggleButton key={option.key} value={option.key}>
                               {option.label}
                             </ToggleButton>
@@ -269,68 +298,116 @@ export default function FlightDetail() {
                         })}
                       >
                         <Table size="small" stickyHeader>
-                          <TableHead>
-                            <TableRow>
-                              <TableCell>Plot</TableCell>
-                              <TableCell>Genotype</TableCell>
-                              <TableCell align="right">Rep</TableCell>
-                              <TableCell align="right">Cover in box</TableCell>
-                              <TableCell align="right">Canopy</TableCell>
-                              <TableCell align="right">Past the box</TableCell>
-                              <TableCell align="right">Confidence</TableCell>
-                              <TableCell>QC</TableCell>
-                              <TableCell>Flag</TableCell>
-                            </TableRow>
-                          </TableHead>
-                          <TableBody>
-                            {rows.map((plot) => (
-                              <TableRow key={plot.plotId} hover>
-                                <TableCell sx={{ ...cell, fontWeight: 600 }}>
-                                  {plot.plotId}
-                                  {plot.row != null && (
-                                    <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
-                                      r{plot.row} c{plot.col}
-                                    </Typography>
-                                  )}
-                                </TableCell>
-                                <TableCell sx={mono}>{plot.genotype ?? '—'}</TableCell>
-                                <TableCell sx={mono} align="right">
-                                  {plot.rep ?? '—'}
-                                </TableCell>
-                                <TableCell sx={cell} align="right">
-                                  {plot.cover.toFixed(1)}%
-                                </TableCell>
-                                <TableCell sx={cell} align="right" title={`${Math.round(plot.areaCm2).toLocaleString('en-US')} cm²`}>
-                                  {plot.areaM2.toFixed(3)} m²
-                                </TableCell>
-                                <TableCell sx={cell} align="right">
-                                  {plot.gainM2 > 0.0005 ? `+${plot.gainM2.toFixed(3)} m²` : '—'}
-                                </TableCell>
-                                <TableCell sx={mono} align="right">
-                                  <Box component="span" sx={{ color: plot.confidence < 0.6 ? 'warning.main' : 'text.primary' }}>
-                                    {plot.confidence.toFixed(2)}
-                                  </Box>
-                                </TableCell>
-                                <TableCell>
-                                  <QcChip qc={plot.qc} edited={plot.decision?.edited} audit={plot.audit} />
-                                </TableCell>
-                                <TableCell>
-                                  <Typography variant="caption" color={plot.flag ? 'warning.main' : 'text.disabled'}>
-                                    {plot.flagLabel || '—'}
-                                  </Typography>
-                                </TableCell>
-                              </TableRow>
-                            ))}
-                            {rows.length === 0 && (
-                              <TableRow>
-                                <TableCell colSpan={9}>
-                                  <Typography variant="body2" color="text.secondary" align="center" sx={{ py: 3 }}>
-                                    No plots match.
-                                  </Typography>
-                                </TableCell>
-                              </TableRow>
-                            )}
-                          </TableBody>
+                          {view === 'estimate' ? (
+                            <>
+                              <TableHead>
+                                <TableRow>
+                                  <TableCell align="right">Row</TableCell>
+                                  <TableCell align="right">Column</TableCell>
+                                  <TableCell>Genotype</TableCell>
+                                  <TableCell align="right">Canopy (cm²)</TableCell>
+                                  <TableCell align="right">Canopy (m²)</TableCell>
+                                  <TableCell>Review</TableCell>
+                                </TableRow>
+                              </TableHead>
+                              <TableBody>
+                                {estimateRows.map((plot) => (
+                                  <TableRow key={plot.plotId} hover>
+                                    <TableCell sx={cell} align="right">
+                                      {gridNumber(plot.row) ?? '—'}
+                                    </TableCell>
+                                    <TableCell sx={cell} align="right">
+                                      {gridNumber(plot.col) ?? '—'}
+                                    </TableCell>
+                                    <TableCell sx={mono}>{plot.genotype ?? '—'}</TableCell>
+                                    <TableCell sx={cell} align="right">
+                                      {formatCm2(plot.areaCm2)}
+                                    </TableCell>
+                                    <TableCell sx={cell} align="right">
+                                      {formatM2(plot.areaM2)}
+                                    </TableCell>
+                                    <TableCell>
+                                      <QcChip qc={plot.qc} edited={plot.decision?.edited} audit={plot.audit} />
+                                    </TableCell>
+                                  </TableRow>
+                                ))}
+                                {rows.length === 0 && (
+                                  <TableRow>
+                                    <TableCell colSpan={6}>
+                                      <Typography variant="body2" color="text.secondary" align="center" sx={{ py: 3 }}>
+                                        No plots match.
+                                      </Typography>
+                                    </TableCell>
+                                  </TableRow>
+                                )}
+                              </TableBody>
+                            </>
+                          ) : (
+                            <>
+                              <TableHead>
+                                <TableRow>
+                                  <TableCell>Plot</TableCell>
+                                  <TableCell>Genotype</TableCell>
+                                  <TableCell align="right">Rep</TableCell>
+                                  <TableCell align="right">Cover in box</TableCell>
+                                  <TableCell align="right">Canopy</TableCell>
+                                  <TableCell align="right">Past the box</TableCell>
+                                  <TableCell align="right">Confidence</TableCell>
+                                  <TableCell>QC</TableCell>
+                                  <TableCell>Flag</TableCell>
+                                </TableRow>
+                              </TableHead>
+                              <TableBody>
+                                {rows.map((plot) => (
+                                  <TableRow key={plot.plotId} hover>
+                                    <TableCell sx={{ ...cell, fontWeight: 600 }}>
+                                      {plot.plotId}
+                                      {plot.row != null && (
+                                        <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
+                                          r{plot.row} c{plot.col}
+                                        </Typography>
+                                      )}
+                                    </TableCell>
+                                    <TableCell sx={mono}>{plot.genotype ?? '—'}</TableCell>
+                                    <TableCell sx={mono} align="right">
+                                      {plot.rep ?? '—'}
+                                    </TableCell>
+                                    <TableCell sx={cell} align="right">
+                                      {plot.cover.toFixed(1)}%
+                                    </TableCell>
+                                    <TableCell sx={cell} align="right" title={`${formatNumber(plot.areaCm2)} cm²`}>
+                                      {plot.areaM2.toFixed(3)} m²
+                                    </TableCell>
+                                    <TableCell sx={cell} align="right">
+                                      {plot.gainM2 > 0.0005 ? `+${plot.gainM2.toFixed(3)} m²` : '—'}
+                                    </TableCell>
+                                    <TableCell sx={mono} align="right">
+                                      <Box component="span" sx={{ color: plot.confidence < 0.6 ? 'warning.main' : 'text.primary' }}>
+                                        {plot.confidence.toFixed(2)}
+                                      </Box>
+                                    </TableCell>
+                                    <TableCell>
+                                      <QcChip qc={plot.qc} edited={plot.decision?.edited} audit={plot.audit} />
+                                    </TableCell>
+                                    <TableCell>
+                                      <Typography variant="caption" color={plot.flag ? 'warning.main' : 'text.disabled'}>
+                                        {plot.flagLabel || '—'}
+                                      </Typography>
+                                    </TableCell>
+                                  </TableRow>
+                                ))}
+                                {rows.length === 0 && (
+                                  <TableRow>
+                                    <TableCell colSpan={9}>
+                                      <Typography variant="body2" color="text.secondary" align="center" sx={{ py: 3 }}>
+                                        No plots match.
+                                      </Typography>
+                                    </TableCell>
+                                  </TableRow>
+                                )}
+                              </TableBody>
+                            </>
+                          )}
                         </Table>
                       </TableContainer>
                       <Typography variant="caption" color="text.secondary" align="right">

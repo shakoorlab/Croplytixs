@@ -23,7 +23,7 @@ from shapely.geometry import Point, box  # noqa: E402
 from app.pipeline import report  # noqa: E402
 from app.pipeline.assign import WatershedSettings, assign_canopy, directional_gaps, median_gap_m  # noqa: E402
 from app.pipeline.detect import TILE, DetectError, check_orthophoto, field_grid, predict_probability, tile_starts  # noqa: E402
-from app.pipeline.grid import Plot, clean_genotype, guess_mapping, identify, nudge, read_plots  # noqa: E402
+from app.pipeline.grid import GridError, Plot, clean_genotype, guess_mapping, identify, nudge, read_plots  # noqa: E402
 
 GSD = 0.023
 CRS = "EPSG:32620"  # UTM 20N, Guadeloupe
@@ -89,6 +89,33 @@ def test_read_plots_reprojects_and_keeps_every_polygon_in_the_bounds(tmp_path):
     assert grid.left_out == 1
     assert grid.plots[0].geometry.bounds == pytest.approx((1.0, 1.0, 1.92, 1.46), abs=1e-4)
     assert grid.bounds[2] == pytest.approx(9.5, abs=1e-4)  # the unidentified polygon still sizes the field
+
+
+# A QGIS export: ESRI-style WKT with no EPSG tag, in longitude and latitude.
+ESRI_WGS84 = (
+    'GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],'
+    'PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]'
+)
+
+
+def write_esri_grid(path):
+    import geopandas as gpd
+
+    gpd.GeoDataFrame([{"plot": "1", "geometry": box(-61.488, 16.402, -61.4879, 16.4021)}], crs="EPSG:4326").to_file(path)
+    path.with_suffix(".prj").write_text(ESRI_WGS84)
+    return path
+
+
+def test_read_plots_converts_an_esri_wgs84_grid_to_the_ortho_crs(tmp_path):
+    grid = read_plots(write_esri_grid(tmp_path / "grid.shp"), CRS, mapping={"identity": "id", "plot_id": "plot"})
+    centre = grid.plots[0].geometry.centroid
+    # pyproj: (-61.48795, 16.40205) in EPSG:4326 is (661465.005, 1814010.459) in EPSG:32620
+    assert (centre.x, centre.y) == pytest.approx((661465.005, 1814010.459), abs=0.01)
+
+
+def test_read_plots_says_so_when_the_grid_cannot_be_converted(tmp_path):
+    with pytest.raises(GridError, match="could not be converted"):
+        read_plots(write_esri_grid(tmp_path / "grid.shp"), "EPSG:999999", mapping={"identity": "id", "plot_id": "plot"})
 
 
 def test_read_plots_without_a_mapping_guesses_one(tmp_path):

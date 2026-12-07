@@ -100,8 +100,12 @@ export default function FlightDateSetup() {
   const hasGrid = Boolean(ortho && shapefile);
 
   // real polygons, projected through the ortho's transform into overview pixels
-  const { plots, error: projectionError } = useMemo(
-    () => (hasGrid ? toOverviewPlots(ortho, shapefile, mapping) : { plots: [], error: null }),
+  const {
+    plots,
+    error: projectionError,
+    conversion
+  } = useMemo(
+    () => (hasGrid ? toOverviewPlots(ortho, shapefile, mapping) : { plots: [], error: null, conversion: null }),
     [hasGrid, ortho, shapefile, mapping]
   );
 
@@ -111,9 +115,9 @@ export default function FlightDateSetup() {
   // the overview render is an object URL; let it go when the page does
   useEffect(() => () => releaseOrtho(ortho), [ortho]);
 
-  // Both must describe the same ground. A shapefile in a different CRS parses
-  // fine and then lands nowhere near the imagery, so this is a hard stop.
-  const crsAgree = hasGrid && (shapefile.coordinateSpace === 'wgs84' ? Boolean(ortho.epsg) : Number(ortho.epsg) === Number(shapefile.epsg));
+  // Both must describe the same ground. A grid in another CRS is converted into
+  // the ortho's; one that cannot be converted is a hard stop.
+  const crsBlocked = hasGrid && conversion?.status === 'blocked';
 
   // The shapefile is optional: without one the flight is stored with no plot
   // grid. With one, it has to fit the ortho before anything is sent.
@@ -123,14 +127,14 @@ export default function FlightDateSetup() {
     if (orthoError) list.push('Orthophoto could not be read.');
     if (shapefileError) list.push('Shapefile could not be read.');
     if (projectionError) list.push('Plot polygons could not be placed on the ortho.');
-    if (hasGrid && !crsAgree) list.push(`CRS mismatch — ortho is ${ortho.crs}, shapefile is ${shapefile.crs}.`);
-    if (hasGrid && crsAgree && !projectionError && coverage < 0.5)
+    if (conversion?.status === 'blocked') list.push(conversion.error);
+    if (hasGrid && conversion?.status !== 'blocked' && !projectionError && coverage < 0.5)
       list.push('Most plots fall outside the orthophoto — wrong shapefile, or wrong flight?');
     if (shapefile && mapping.identity === 'grid' && !(mapping.row && mapping.col)) list.push('Row and column fields are not both mapped.');
     if (shapefile && mapping.identity !== 'grid' && !mapping.plot_id) list.push('Plot ID field is not mapped.');
     if (!config.flightDate) list.push('Flight date is not set.');
     return list;
-  }, [ortho, orthoError, shapefile, shapefileError, projectionError, hasGrid, crsAgree, coverage, mapping, config.flightDate]);
+  }, [ortho, orthoError, shapefile, shapefileError, projectionError, hasGrid, conversion, coverage, mapping, config.flightDate]);
 
   // What the Upload button is about to send, shown under it.
   const uploadSummary = useMemo(() => {
@@ -335,10 +339,16 @@ export default function FlightDateSetup() {
                 <Stack direction="row" sx={{ justifyContent: 'flex-end' }}>
                   <Chip
                     size="small"
-                    label={crsAgree ? `${ortho.crs} · ortho and .shp agree` : `CRS mismatch · ${ortho.crs} vs ${shapefile.crs}`}
+                    label={
+                      crsBlocked
+                        ? `${shapefile.crs} → ${ortho.crs} · cannot convert`
+                        : conversion?.status === 'converted'
+                          ? `${shapefile.crs} → ${ortho.crs} · converted`
+                          : `${ortho.crs} · ortho and .shp agree`
+                    }
                     sx={{
-                      color: crsAgree ? 'success.main' : 'error.main',
-                      bgcolor: crsAgree ? 'success.lighter' : 'error.lighter'
+                      color: crsBlocked ? 'error.main' : 'success.main',
+                      bgcolor: crsBlocked ? 'error.lighter' : 'success.lighter'
                     }}
                   />
                 </Stack>
@@ -413,6 +423,7 @@ export default function FlightDateSetup() {
                     insetCm={insetCm}
                     onInsetChange={setInsetCm}
                     onComboChange={handleComboChange}
+                    gridKey={shapefile}
                     busy={orthoBusy}
                     disabled={running}
                   />

@@ -1,4 +1,7 @@
 import { openRaster, readWindow } from 'api/map';
+import { ringBounds } from './fieldGeometry';
+
+export { ringBounds };
 
 // ==============================|| REVIEWER - PLOT PICTURE ||============================== //
 
@@ -25,14 +28,10 @@ export const COLOURS = {
   neighbour: [79, 179, 255], // canopy another plot was given
   noPlot: [190, 190, 190], // canopy no plot reached
   box: '#ff3b30', // this plot's box, red as in the field picture
-  otherBox: 'rgba(255, 255, 255, 0.55)'
+  otherBox: 'rgba(255, 255, 255, 0.55)',
+  passed: '#4fc3f7', // a plot that passed with no flag and nobody reviewed, in the full view: light blue
+  pending: '#ffd54a' // a flagged plot nobody has reviewed, in the full view: yellow, as warning orange reads too close to red
 };
-
-export function ringBounds(ring) {
-  const xs = ring.map((point) => point[0]);
-  const ys = ring.map((point) => point[1]);
-  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
-}
 
 export function frameFor(ring) {
   const [minX, minY, maxX, maxY] = ringBounds(ring);
