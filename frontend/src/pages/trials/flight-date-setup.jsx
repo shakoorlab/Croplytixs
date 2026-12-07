@@ -423,6 +423,7 @@ export default function FlightDateSetup() {
                     insetCm={insetCm}
                     onInsetChange={setInsetCm}
                     onComboChange={handleComboChange}
+                    gridKey={shapefile}
                     busy={orthoBusy}
                     disabled={running}
                   />

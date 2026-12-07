@@ -1,5 +1,5 @@
 import PropTypes from 'prop-types';
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 // material-ui
 import { useTheme } from '@mui/material/styles';
@@ -22,6 +22,8 @@ import ThemedTooltip from 'components/ThemedTooltip';
 import { NESTED_PANEL } from 'sections/trials/surfaces';
 import { BAND_COMBOS } from './geo/readOrtho';
 import { insetRing, offsetTransform, ringCentroid, ringToPoints } from './utils';
+import { FIT, MAX_ZOOM, nudgePoint, panBy, viewForBounds, zoomAt } from './zoomView';
+import { findPlotOverlaps } from './plotOverlaps';
 
 // assets
 import ArrowUpOutlined from '@ant-design/icons/ArrowUpOutlined';
@@ -52,6 +54,20 @@ const BADGE = (theme) => ({
   fontVariantNumeric: 'tabular-nums'
 });
 const ROTATION_STEP = 0.1;
+const ZOOM_STEP = 2;
+const NONE = [];
+const WHEEL_ZOOM = 0.01; // per wheel delta unit: a trackpad pinch sends small deltas, a mouse wheel larger ones
+
+// A corner badge that is a button: the readouts that turn on a highlight, and the zoom controls.
+const BADGE_BUTTON = (theme) => ({
+  ...BADGE(theme),
+  font: 'inherit',
+  fontSize: '0.75rem',
+  cursor: 'pointer',
+  pointerEvents: 'auto',
+  '&:disabled': { cursor: 'default', color: 'text.disabled' },
+  '&:focus-visible': { outline: `2px solid ${theme.vars.palette.primary.main}`, outlineOffset: 1 }
+});
 
 // ==============================|| FLIGHT SETUP - ORTHO OVERVIEW ||============================== //
 
@@ -71,11 +87,15 @@ export default function OrthoOverview({
   insetCm,
   onInsetChange,
   onComboChange,
+  gridKey = null,
   busy = false,
   disabled = false
 }) {
   const theme = useTheme();
   const [spotCheck, setSpotCheck] = useState(false);
+  const frameRef = useRef(null);
+  const dragRef = useRef(null); // { pointerId, x, y } while the view is dragged
+  const [dragging, setDragging] = useState(false);
 
   const { overviewWidth: w, overviewHeight: h, overviewCmPerPx: cmPerPx, overviewUrl } = ortho;
 
@@ -83,12 +103,123 @@ export default function OrthoOverview({
 
   const rings = useMemo(() => plots.map((p) => ({ ...p, ring: insetRing(p.ring, insetPx) })), [plots, insetPx]);
 
-  const spotIds = useMemo(() => {
+  // Plots are told apart by their index: a plot ID can repeat in a grid.
+  const spotIndices = useMemo(() => {
     if (!spotCheck || !plots.length) return [];
-    return [0.17, 0.51, 0.83].map((f) => plots[Math.floor(f * plots.length)]?.plotId).filter(Boolean);
+    return [...new Set([0.17, 0.51, 0.83].map((f) => Math.floor(f * plots.length)))];
   }, [spotCheck, plots]);
 
   const transform = offsetTransform(offset, cmPerPx, w / 2, h / 2);
+
+  // ---- zoom and pan ----
+  // The view belongs to one orthophoto file and one grid: a new one of either
+  // shows the whole overview again. A band change keeps the file, so keeps the view.
+  const [viewState, setViewState] = useState({ file: ortho.file, grid: gridKey, view: FIT });
+  const view = viewState.file === ortho.file && viewState.grid === gridKey ? viewState.view : FIT;
+  const updateView = useCallback(
+    (change) =>
+      setViewState((previous) => ({
+        file: ortho.file,
+        grid: gridKey,
+        view: change(previous.file === ortho.file && previous.grid === gridKey ? previous.view : FIT)
+      })),
+    [ortho.file, gridKey]
+  );
+  const zoomAtCentre = (factor) => updateView((v) => zoomAt(v, factor, [v.x + w / v.zoom / 2, v.y + h / v.zoom / 2], w, h));
+
+  /** The overview pixel under a pointer, in view `v`. */
+  const pointAt = useCallback(
+    (v, event) => {
+      const rect = frameRef.current.getBoundingClientRect();
+      return [
+        v.x + ((event.clientX - rect.left) / rect.width) * (w / v.zoom),
+        v.y + ((event.clientY - rect.top) / rect.height) * (h / v.zoom)
+      ];
+    },
+    [w, h]
+  );
+
+  // Ctrl/Cmd + wheel, and a trackpad pinch (a wheel event with ctrlKey), zoom
+  // around the pointer; a plain wheel scrolls the page. A native listener,
+  // because React's wheel listener is passive and cannot stop the browser's own zoom.
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame) return undefined;
+    const handleWheel = (event) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      const factor = Math.exp(-event.deltaY * WHEEL_ZOOM);
+      updateView((v) => zoomAt(v, factor, pointAt(v, event), w, h));
+    };
+    frame.addEventListener('wheel', handleWheel, { passive: false });
+    return () => frame.removeEventListener('wheel', handleWheel);
+  }, [updateView, pointAt, w, h]);
+
+  const handlePointerDown = (event) => {
+    if (view.zoom <= 1 || event.button !== 0) return;
+    frameRef.current.setPointerCapture(event.pointerId);
+    dragRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+    setDragging(true);
+  };
+  const handlePointerMove = (event) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const rect = frameRef.current.getBoundingClientRect();
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    dragRef.current = { ...drag, x: event.clientX, y: event.clientY };
+    updateView((v) => panBy(v, (-dx / rect.width) * (w / v.zoom), (-dy / rect.height) * (h / v.zoom), w, h));
+  };
+  const handlePointerUp = (event) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    try {
+      frameRef.current.releasePointerCapture(drag.pointerId);
+    } catch {
+      // capture already released
+    }
+    dragRef.current = null;
+    setDragging(false);
+  };
+
+  // ---- overlapping and duplicated boxes ----
+  // On the grid as read (not inset, not nudged: the nudge moves every box alike).
+  const found = useMemo(
+    () =>
+      findPlotOverlaps(
+        plots.map((p) => p.ring),
+        cmPerPx
+      ),
+    [plots, cmPerPx]
+  );
+  // { found, kind: 'overlap' | 'duplicate', step }: on only for the boxes it was made for
+  const [highlightState, setHighlightState] = useState(null);
+  const highlight = highlightState?.found === found ? highlightState : null;
+  const highlightItems = highlight ? (highlight.kind === 'overlap' ? found.overlaps : found.duplicateGroups) : NONE;
+  const highlighted = useMemo(() => new Set(highlightItems.flat()), [highlightItems]);
+  const duplicatedLabel = `${found.duplicateGroups.length} ${found.duplicateGroups.length === 1 ? 'plot is' : 'plots are'} duplicated`;
+
+  const toggleHighlight = (kind) => setHighlightState(highlight?.kind === kind ? null : { found, kind, step: -1 });
+  const nextHighlight = () => {
+    if (!highlight || !highlightItems.length) return;
+    const step = (highlight.step + 1) % highlightItems.length;
+    setHighlightState({ ...highlight, step });
+    // frame the boxes where they are drawn: inset and nudged
+    const points = highlightItems[step].flatMap((i) => rings[i].ring.map((point) => nudgePoint(point, offset, cmPerPx, w / 2, h / 2)));
+    const xs = points.map((p) => p[0]);
+    const ys = points.map((p) => p[1]);
+    updateView(() => viewForBounds([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], w, h));
+  };
+
+  // Esc turns the highlight off, wherever the focus is, while it is on.
+  useEffect(() => {
+    if (!highlight) return undefined;
+    const handleEscape = (event) => {
+      if (event.key === 'Escape') setHighlightState(null);
+    };
+    window.addEventListener('keydown', handleEscape);
+    return () => window.removeEventListener('keydown', handleEscape);
+  }, [highlight]);
 
   // One click should move the grid by about one preview pixel. At 6.5 cm/px a 1 cm
   // step is invisible here, which makes the control feel broken even though the
@@ -102,6 +233,20 @@ export default function OrthoOverview({
   const reset = () => onOffsetChange({ dxCm: 0, dyCm: 0, rotDeg: 0 });
 
   const handleKeyDown = (event) => {
+    // Zoom only changes the view, so it works while the upload runs too.
+    if (!event.metaKey && !event.ctrlKey && !event.altKey) {
+      const zooms = {
+        '+': () => zoomAtCentre(ZOOM_STEP),
+        '=': () => zoomAtCentre(ZOOM_STEP),
+        '-': () => zoomAtCentre(1 / ZOOM_STEP),
+        0: () => updateView(() => FIT)
+      };
+      if (zooms[event.key]) {
+        event.preventDefault();
+        zooms[event.key]();
+        return;
+      }
+    }
     if (disabled) return;
     const step = event.shiftKey ? stepCm * 10 : stepCm;
     const moves = {
@@ -206,17 +351,95 @@ export default function OrthoOverview({
               Grid nudged
             </Box>
           )}
+          {found.overlapCount > 0 && (
+            <Box
+              component="button"
+              type="button"
+              onClick={() => toggleHighlight('overlap')}
+              aria-pressed={highlight?.kind === 'overlap'}
+              aria-label={`${found.overlapCount} plots overlap. ${highlight?.kind === 'overlap' ? 'Hide' : 'Show'} them on the preview.`}
+              sx={(theme) => ({ ...BADGE_BUTTON(theme), color: 'warning.main', borderColor: 'warning.light' })}
+            >
+              {found.overlapCount} plots overlap
+            </Box>
+          )}
+          {found.duplicateGroups.length > 0 && (
+            <Box
+              component="button"
+              type="button"
+              onClick={() => toggleHighlight('duplicate')}
+              aria-pressed={highlight?.kind === 'duplicate'}
+              aria-label={`${duplicatedLabel}. ${highlight?.kind === 'duplicate' ? 'Hide' : 'Show'} them on the preview.`}
+              sx={(theme) => ({ ...BADGE_BUTTON(theme), color: 'error.main', borderColor: 'error.light' })}
+            >
+              {duplicatedLabel}
+            </Box>
+          )}
+          {highlight && (
+            <Box
+              component="button"
+              type="button"
+              onClick={nextHighlight}
+              aria-label={`Zoom to the next ${highlight.kind === 'overlap' ? 'overlapping pair' : 'duplicated plot'}`}
+              sx={BADGE_BUTTON}
+            >
+              Next{highlight.step >= 0 ? ` · ${highlight.step + 1} of ${highlightItems.length}` : ''}
+            </Box>
+          )}
+        </Stack>
+
+        {/* ---- zoom controls ---- */}
+        <Stack direction="row" sx={{ position: 'absolute', top: 12, right: 16, zIndex: 1, gap: 0.5 }}>
+          <Box
+            component="button"
+            type="button"
+            aria-label="Zoom in"
+            disabled={view.zoom >= MAX_ZOOM}
+            onClick={() => zoomAtCentre(ZOOM_STEP)}
+            sx={BADGE_BUTTON}
+          >
+            +
+          </Box>
+          <Box
+            component="button"
+            type="button"
+            aria-label="Zoom out"
+            disabled={view.zoom <= 1}
+            onClick={() => zoomAtCentre(1 / ZOOM_STEP)}
+            sx={BADGE_BUTTON}
+          >
+            −
+          </Box>
+          <Box
+            component="button"
+            type="button"
+            aria-label="Fit the whole overview"
+            disabled={view.zoom <= 1}
+            onClick={() => updateView(() => FIT)}
+            sx={BADGE_BUTTON}
+          >
+            Fit
+          </Box>
         </Stack>
 
         <Box
+          ref={frameRef}
           tabIndex={disabled ? -1 : 0}
           onKeyDown={handleKeyDown}
-          aria-label={`Plot grid alignment preview. Use arrow keys to nudge the grid by ${stepCm} centimetres; hold shift for ${stepCm * 10} centimetre steps.`}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          aria-label={`Plot grid alignment preview. Use arrow keys to nudge the grid by ${stepCm} centimetres; hold shift for ${stepCm * 10} centimetre steps. Plus and minus zoom, 0 fits the whole overview.`}
           sx={{
             position: 'relative',
             width: `min(100%, calc(72vh * ${w / h}))`,
             mx: 'auto',
             aspectRatio: `${w} / ${h}`,
+            // the zoomed image is larger than the frame: nothing may spill out of the card
+            overflow: 'hidden',
+            cursor: view.zoom > 1 ? (dragging ? 'grabbing' : 'grab') : 'default',
+            touchAction: view.zoom > 1 ? 'none' : 'auto',
             outline: 'none',
             '&:focus-visible': { boxShadow: `inset 0 0 0 2px ${theme.vars.palette.primary.main}` }
           }}
@@ -229,16 +452,30 @@ export default function OrthoOverview({
               // 'fill', not 'cover': the SVG overlay stretches with
               // preserveAspectRatio="none", so any cropping here would slide the
               // plot grid off the imagery it is supposed to be measuring.
-              sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'fill', display: 'block' }}
+              // Zoomed, the image is zoom times the frame's size and moved by the
+              // view's corner: the same window the SVG's viewBox shows.
+              draggable={false}
+              sx={{
+                position: 'absolute',
+                left: `${(-view.x / w) * view.zoom * 100}%`,
+                top: `${(-view.y / h) * view.zoom * 100}%`,
+                width: `${view.zoom * 100}%`,
+                height: `${view.zoom * 100}%`,
+                maxWidth: 'none',
+                objectFit: 'fill',
+                display: 'block'
+              }}
             />
           ) : (
             <FootprintOnly />
           )}
 
           {/* ---- plot polygons ---- */}
+          {/* Zoom changes the viewBox, not a CSS scale: non-scaling-stroke then
+              keeps every outline the same width on screen at any zoom. */}
           <Box
             component="svg"
-            viewBox={`0 0 ${w} ${h}`}
+            viewBox={`${view.x} ${view.y} ${w / view.zoom} ${h / view.zoom}`}
             preserveAspectRatio="none"
             sx={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
           >
@@ -247,21 +484,21 @@ export default function OrthoOverview({
                 field is already green and red and busy. A dark stroke underneath
                 the accent one keeps the grid legible over bright soil and dark
                 canopy alike, which is the whole job of this overlay. */}
-              {rings.map((plot) => (
+              {rings.map((plot, index) => (
                 <polygon
-                  key={`casing-${plot.plotId}`}
+                  key={`casing-${index}`}
                   points={ringToPoints(plot.ring)}
                   fill="none"
                   stroke="rgba(0, 0, 0, 0.65)"
-                  strokeWidth={spotIds.includes(plot.plotId) ? 4.5 : 3}
+                  strokeWidth={spotIndices.includes(index) ? 4.5 : 3}
                   vectorEffect="non-scaling-stroke"
                 />
               ))}
-              {rings.map((plot) => {
-                const highlighted = spotIds.includes(plot.plotId);
+              {rings.map((plot, index) => {
+                const highlighted = spotIndices.includes(index);
                 return (
                   <polygon
-                    key={plot.plotId}
+                    key={index}
                     points={ringToPoints(plot.ring)}
                     fill={highlighted ? 'rgba(140, 245, 66, 0.22)' : 'none'}
                     stroke={highlighted ? '#ffffff' : theme.vars.palette.primary.main}
@@ -270,27 +507,41 @@ export default function OrthoOverview({
                   />
                 );
               })}
+              {/* overlapping or duplicated boxes, in red over their outline */}
+              {highlighted.size > 0 &&
+                rings.map((plot, index) =>
+                  highlighted.has(index) ? (
+                    <polygon
+                      key={`issue-${index}`}
+                      points={ringToPoints(plot.ring)}
+                      fill="none"
+                      stroke={theme.vars.palette.error.main}
+                      strokeWidth={2.5}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ) : null
+                )}
               {spotCheck &&
-                rings
-                  .filter((p) => spotIds.includes(p.plotId))
-                  .map((plot) => {
-                    const [cx, cy] = ringCentroid(plot.ring);
-                    return (
-                      <text
-                        key={`label-${plot.plotId}`}
-                        x={cx}
-                        y={cy + 4}
-                        textAnchor="middle"
-                        fill="#ffffff"
-                        stroke="rgba(0,0,0,0.75)"
-                        strokeWidth="3"
-                        paintOrder="stroke"
-                        style={{ fontSize: 13, fontFamily: 'ui-monospace, monospace', fontWeight: 600 }}
-                      >
-                        {plot.plotId}
-                      </text>
-                    );
-                  })}
+                spotIndices.map((index) => {
+                  const plot = rings[index];
+                  const [cx, cy] = ringCentroid(plot.ring);
+                  // In overview pixels, so divided by the zoom to keep the label's size on screen.
+                  return (
+                    <text
+                      key={`label-${index}`}
+                      x={cx}
+                      y={cy + 4 / view.zoom}
+                      textAnchor="middle"
+                      fill="#ffffff"
+                      stroke="rgba(0,0,0,0.75)"
+                      strokeWidth={3 / view.zoom}
+                      paintOrder="stroke"
+                      style={{ fontSize: 13 / view.zoom, fontFamily: 'ui-monospace, monospace', fontWeight: 600 }}
+                    >
+                      {plot.plotId}
+                    </text>
+                  );
+                })}
             </g>
           </Box>
 
@@ -411,6 +662,9 @@ export default function OrthoOverview({
           Arrow keys nudge by {stepCm} cm while the preview is focused · hold Shift for {stepCm * 10} cm. The applied offset is written to
           the run manifest.
         </Typography>
+        <Typography variant="caption" color="text.secondary" component="p">
+          Ctrl/⌘ + scroll or pinch to zoom · drag to pan when zoomed
+        </Typography>
       </Box>
     </MainCard>
   );
@@ -424,6 +678,7 @@ OrthoOverview.propTypes = {
   insetCm: PropTypes.number.isRequired,
   onInsetChange: PropTypes.func.isRequired,
   onComboChange: PropTypes.func,
+  gridKey: PropTypes.any,
   busy: PropTypes.bool,
   disabled: PropTypes.bool
 };
