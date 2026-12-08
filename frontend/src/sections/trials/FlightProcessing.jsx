@@ -1,14 +1,17 @@
 import PropTypes from 'prop-types';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 // material-ui
 import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import ButtonBase from '@mui/material/ButtonBase';
 import ButtonGroup from '@mui/material/ButtonGroup';
+import IconButton from '@mui/material/IconButton';
 import LinearProgress from '@mui/material/LinearProgress';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
+import Paper from '@mui/material/Paper';
 import Select from '@mui/material/Select';
 import Skeleton from '@mui/material/Skeleton';
 import Stack from '@mui/material/Stack';
@@ -18,11 +21,14 @@ import Typography from '@mui/material/Typography';
 import { apiBlob, apiDownload } from 'api/client';
 import { flightsKey, processFlight } from 'api/trials';
 import { NESTED_PANEL_FRAMED } from 'sections/trials/surfaces';
+import { labelSpot, overlayWindow, plotAt, plotOutlines } from 'sections/trials/overlayGeometry';
 import formatRelative from 'utils/formatRelative';
 
 // assets
+import CloseOutlined from '@ant-design/icons/CloseOutlined';
 import DownOutlined from '@ant-design/icons/DownOutlined';
 import DownloadOutlined from '@ant-design/icons/DownloadOutlined';
+import ExportOutlined from '@ant-design/icons/ExportOutlined';
 import PlayCircleOutlined from '@ant-design/icons/PlayCircleOutlined';
 import ReloadOutlined from '@ant-design/icons/ReloadOutlined';
 
@@ -224,19 +230,20 @@ FlightProcessing.propTypes = {
 // ==============================|| TRIALS - FIELD OVERLAY ||============================== //
 
 /**
- * The result's picture of the field: each plot's canopy in its own colour,
- * canopy no plot reached in grey, plot boxes in red. Fetched with the token
- * (an <img> can't send it) and shown from a blob URL, released on unmount.
+ * The result's picture of the field as a blob URL: fetched with the token (an
+ * <img> can't send it) and released when the version changes or on unmount.
+ * The flight page fetches it once and gives it to the overview and the locator.
  */
-export function FieldOverlay({ trialId, flightId, version }) {
+export function useOverlayUrl(trialId, flightId, version) {
   const [url, setUrl] = useState(null);
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    let alive = true;
-    let objectUrl = null;
     setUrl(null);
     setError(null);
+    if (version == null) return undefined;
+    let alive = true;
+    let objectUrl = null;
     apiBlob(`${resultsBase(trialId, flightId)}/overlay?version=${version}`)
       .then((blob) => {
         if (!alive) return;
@@ -250,6 +257,170 @@ export function FieldOverlay({ trialId, flightId, version }) {
     };
   }, [trialId, flightId, version]);
 
+  return { url, error };
+}
+
+/** The shown width of an element in screen pixels, kept current when the window or the layout changes size. */
+function useShownWidth(element) {
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    if (!element || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+  return width;
+}
+
+const LABEL_PX = 12; // label text height on screen
+
+/**
+ * The selected plot's outline: a white line over a dark halo, both a fixed
+ * width on screen, and its name in a dark tag that stays inside the picture.
+ * `scale` is image pixels per screen pixel, so the tag keeps its screen size.
+ */
+function PlotHighlight({ outline, width, height, scale }) {
+  const points = outline.ring.map(([x, y]) => `${x},${y}`).join(' ');
+  const fontSize = LABEL_PX * scale;
+  const padX = 4 * scale;
+  const padY = 2 * scale;
+  const labelWidth = outline.name.length * 0.62 * fontSize + 2 * padX;
+  const labelHeight = fontSize + 2 * padY;
+  const [x, y] = labelSpot(outline.ring, width, height, labelWidth, labelHeight, 4 * scale);
+  return (
+    <g pointerEvents="none">
+      <polygon points={points} fill="none" stroke="rgba(0,0,0,0.75)" strokeWidth={6} vectorEffect="non-scaling-stroke" />
+      <polygon points={points} fill="none" stroke="#fff" strokeWidth={3} vectorEffect="non-scaling-stroke" />
+      <rect x={x} y={y} width={labelWidth} height={labelHeight} rx={3 * scale} fill="rgba(0,0,0,0.75)" />
+      <text
+        x={x + labelWidth / 2}
+        y={y + labelHeight / 2}
+        fill="#fff"
+        fontSize={fontSize}
+        fontWeight={600}
+        textAnchor="middle"
+        dominantBaseline="central"
+        style={{ fontFamily: 'inherit' }}
+      >
+        {outline.name}
+      </text>
+    </g>
+  );
+}
+
+PlotHighlight.propTypes = {
+  outline: PropTypes.object.isRequired,
+  width: PropTypes.number.isRequired,
+  height: PropTypes.number.isRequired,
+  scale: PropTypes.number.isRequired
+};
+
+/**
+ * The picture in a frame sized to it: the frame takes the image's aspect
+ * ratio (at most `maxHeight` tall, centred), the image fills it, and an SVG
+ * in image pixels (viewBox 0 0 naturalWidth naturalHeight, no aspect fit)
+ * lies on top. So an image pixel and an SVG unit are the same spot at any
+ * size, and the outlines stay on the plots. With `onPick`, a click gives the
+ * plot under the pointer (or null on empty ground).
+ */
+function FieldFrame({ url, alt, field, plots, selectedId, maxHeight, onFrame, onPick }) {
+  const [natural, setNatural] = useState({ url: null, width: 0, height: 0 });
+  const [element, setElement] = useState(null);
+  const [overPlot, setOverPlot] = useState(false);
+  const shownWidth = useShownWidth(element);
+
+  const nw = natural.url === url ? natural.width : 0;
+  const nh = natural.url === url ? natural.height : 0;
+  const pixelWindow = useMemo(() => overlayWindow(field, nw, nh), [field, nw, nh]);
+  const outlines = useMemo(() => plotOutlines(pixelWindow, plots), [pixelWindow, plots]);
+  const selected = outlines.find((outline) => outline.plotId === selectedId) || null;
+  const scale = shownWidth ? nw / shownWidth : 1;
+
+  const setFrame = useCallback(
+    (node) => {
+      setElement(node);
+      onFrame?.(node);
+    },
+    [onFrame]
+  );
+
+  const plotUnder = (event) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    return plotAt([((event.clientX - rect.left) / rect.width) * nw, ((event.clientY - rect.top) / rect.height) * nh], outlines);
+  };
+
+  return (
+    <Box
+      ref={setFrame}
+      sx={{
+        position: 'relative',
+        mx: 'auto',
+        lineHeight: 0,
+        borderRadius: 1,
+        overflow: 'hidden',
+        bgcolor: 'common.black',
+        width: nw ? `min(100%, ${(maxHeight * nw) / nh}px)` : '100%',
+        aspectRatio: nw ? `${nw} / ${nh}` : undefined
+      }}
+    >
+      <Box
+        component="img"
+        src={url}
+        alt={alt}
+        onLoad={(event) => setNatural({ url, width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
+        sx={{
+          display: 'block',
+          width: '100%',
+          height: nw ? '100%' : 'auto',
+          maxHeight: nw ? 'none' : maxHeight,
+          objectFit: nw ? 'fill' : 'contain'
+        }}
+      />
+      {nw > 0 && (
+        <svg
+          viewBox={`0 0 ${nw} ${nh}`}
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            pointerEvents: onPick ? 'auto' : 'none',
+            cursor: overPlot ? 'pointer' : 'default'
+          }}
+          onClick={onPick ? (event) => onPick(plotUnder(event)) : undefined}
+          onPointerMove={onPick && outlines.length ? (event) => setOverPlot(plotUnder(event) !== null) : undefined}
+          onPointerLeave={() => setOverPlot(false)}
+        >
+          {selected && <PlotHighlight outline={selected} width={nw} height={nh} scale={scale} />}
+        </svg>
+      )}
+    </Box>
+  );
+}
+
+FieldFrame.propTypes = {
+  url: PropTypes.string.isRequired,
+  alt: PropTypes.string.isRequired,
+  field: PropTypes.object,
+  plots: PropTypes.array.isRequired,
+  selectedId: PropTypes.string,
+  maxHeight: PropTypes.number.isRequired,
+  onFrame: PropTypes.func,
+  onPick: PropTypes.func
+};
+
+/**
+ * The result's picture of the field: each plot's canopy in its own colour,
+ * canopy no plot reached in grey, plot boxes in red. The selected plot is
+ * outlined in white; a click on a plot gives its ID to `onPick`, a click on
+ * empty ground gives null. `onFrame` receives the frame element.
+ */
+export function FieldOverlay({ url, error, version, field = null, plots, selectedId = null, onPick, onFrame }) {
+  const hasOutlines = useMemo(() => plotOutlines(overlayWindow(field, 1, 1), plots).length > 0, [field, plots]);
+
   return (
     <Box sx={(theme) => ({ ...NESTED_PANEL_FRAMED(theme), p: 1.5 })}>
       {error ? (
@@ -257,34 +428,113 @@ export function FieldOverlay({ trialId, flightId, version }) {
           Couldn’t load the field picture — {error}
         </Typography>
       ) : url ? (
-        <Box
-          component="a"
-          href={url}
-          target="_blank"
-          rel="noreferrer"
-          title="Open full size"
-          sx={{ display: 'block', lineHeight: 0, borderRadius: 1, overflow: 'hidden' }}
-        >
-          <Box
-            component="img"
-            src={url}
-            alt={`Field overlay, version ${version}: each plot's canopy in its own colour, plot boxes in red`}
-            sx={{ width: '100%', height: 'auto', maxHeight: 640, objectFit: 'contain', bgcolor: 'common.black' }}
-          />
-        </Box>
+        <FieldFrame
+          url={url}
+          alt={`Field overlay, version ${version}: each plot's canopy in its own colour, plot boxes in red`}
+          field={field}
+          plots={plots}
+          selectedId={selectedId}
+          maxHeight={640}
+          onFrame={onFrame}
+          onPick={onPick}
+        />
       ) : (
         <Skeleton variant="rectangular" height={360} sx={{ borderRadius: 1 }} />
       )}
-      <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1 }}>
-        Each plot’s canopy is in its own colour, including what grew past its box. Grey canopy reached no plot (weeds, border grass, or past
-        the reach limit). Plot boxes are red, blank boxes grey.
-      </Typography>
+      {url && !hasOutlines && plots.length > 0 && (
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+          This result has no plot outlines. Run it again to add them.
+        </Typography>
+      )}
+      <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'flex-start' }}>
+        <Typography variant="caption" color="text.secondary" component="div" sx={{ flex: 1 }}>
+          Each plot’s canopy is in its own colour, including what grew past its box. Grey canopy reached no plot (weeds, border grass, or
+          past the reach limit). Plot boxes are red, blank boxes grey.{hasOutlines && ' Click a plot to find its row.'}
+        </Typography>
+        {url && (
+          <Button
+            size="small"
+            color="secondary"
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+            startIcon={<ExportOutlined />}
+            sx={{ flexShrink: 0 }}
+          >
+            Open full size
+          </Button>
+        )}
+      </Stack>
     </Box>
   );
 }
 
 FieldOverlay.propTypes = {
-  trialId: PropTypes.string.isRequired,
-  flightId: PropTypes.string.isRequired,
-  version: PropTypes.number.isRequired
+  url: PropTypes.string,
+  error: PropTypes.string,
+  version: PropTypes.number.isRequired,
+  field: PropTypes.object,
+  plots: PropTypes.array.isRequired,
+  selectedId: PropTypes.string,
+  onPick: PropTypes.func,
+  onFrame: PropTypes.func
+};
+
+// ==============================|| TRIALS - FIELD LOCATOR ||============================== //
+
+/**
+ * A small copy of the field picture in the bottom-right corner, with the
+ * selected plot outlined, for when the big picture is out of view. A click
+ * on it calls `onShow`; the close button clears the selection. It stays
+ * below dialogs. Uses the overview's blob URL, so nothing is fetched again.
+ */
+export function FieldLocator({ url, field = null, plots, selectedId, onShow, onClear }) {
+  return (
+    <Paper
+      elevation={8}
+      sx={(theme) => ({
+        position: 'fixed',
+        right: 16,
+        bottom: 16,
+        zIndex: theme.zIndex.modal - 1,
+        width: 320,
+        maxWidth: 'calc(100vw - 32px)',
+        p: 0.75,
+        borderRadius: 1.5
+      })}
+    >
+      <ButtonBase
+        component="div"
+        onClick={onShow}
+        aria-label="Show the plot on the field picture"
+        sx={{ display: 'block', borderRadius: 1 }}
+      >
+        <FieldFrame url={url} alt="" field={field} plots={plots} selectedId={selectedId} maxHeight={240} />
+      </ButtonBase>
+      <IconButton
+        size="small"
+        aria-label="Clear selection"
+        onClick={onClear}
+        sx={{
+          position: 'absolute',
+          top: 10,
+          right: 10,
+          color: 'common.white',
+          bgcolor: 'rgba(0,0,0,0.6)',
+          '&:hover': { bgcolor: 'rgba(0,0,0,0.8)' }
+        }}
+      >
+        <CloseOutlined />
+      </IconButton>
+    </Paper>
+  );
+}
+
+FieldLocator.propTypes = {
+  url: PropTypes.string.isRequired,
+  field: PropTypes.object,
+  plots: PropTypes.array.isRequired,
+  selectedId: PropTypes.string.isRequired,
+  onShow: PropTypes.func.isRequired,
+  onClear: PropTypes.func.isRequired
 };

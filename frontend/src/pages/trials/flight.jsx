@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
 // material-ui
@@ -27,7 +27,8 @@ import TrialTabs from 'sections/trials/TrialTabs';
 import QcChip from 'sections/trials/QcChip';
 import FlightSummary from 'sections/trials/FlightSummary';
 import FlightProgress from 'sections/trials/FlightProgress';
-import FlightProcessing, { FieldOverlay } from 'sections/trials/FlightProcessing';
+import FlightProcessing, { FieldLocator, FieldOverlay, useOverlayUrl } from 'sections/trials/FlightProcessing';
+import { plotName } from 'sections/trials/reviewer/fieldGeometry';
 import FlightDeleteAction from 'sections/trials/FlightDeleteAction';
 import { NESTED_PANEL_FRAMED } from 'sections/trials/surfaces';
 import { useFlight, useFlightResults, useTrial } from 'api/trials';
@@ -124,6 +125,98 @@ export default function FlightDetail() {
   // The Rep header follows the mapping this version ran with.
   const repHeader = repLabel(resultMapping(results, flight));
   const estimateRows = useMemo(() => (view === 'estimate' ? sortByGrid(rows) : NONE), [view, rows]);
+
+  // One selected plot, shown on the field picture and marked in the table. It
+  // stays across a version, filter or search change while the plot is in the
+  // version shown; once a loaded version does not have it, it clears.
+  const [picked, setPicked] = useState(null);
+  const selectedId = picked && plots.some((plot) => plot.plotId === picked) ? picked : null;
+  if (results && picked && !selectedId) setPicked(null);
+  // Set when a plot picked on the picture is hidden by the filter or search.
+  const [hiddenPick, setHiddenPick] = useState(null);
+  const hiddenNote = hiddenPick && hiddenPick === selectedId && !rows.some((plot) => plot.plotId === hiddenPick);
+  const [tableElement, setTableElement] = useState(null);
+  const [frameElement, setFrameElement] = useState(null);
+  const [frameInView, setFrameInView] = useState(true);
+  const overlay = useOverlayUrl(trialId, flight?.id ?? flightId, summary ? results.version : null);
+
+  const clearSelection = () => {
+    setPicked(null);
+    setHiddenPick(null);
+  };
+  const changeFilter = (value) => {
+    setFilter(value);
+    setHiddenPick(null);
+  };
+  const changeSearch = (value) => {
+    setSearch(value);
+    setHiddenPick(null);
+  };
+
+  // A row click or key: select the plot, or clear it when it is already selected.
+  const selectRow = (plotId) => {
+    setHiddenPick(null);
+    setPicked((current) => (current === plotId ? null : plotId));
+  };
+
+  // A click on the picture: select the plot (null clears) and bring its row into view.
+  const pickOnPicture = (plotId) => {
+    setPicked(plotId);
+    const shown = plotId && rows.some((plot) => plot.plotId === plotId);
+    setHiddenPick(plotId && !shown ? plotId : null);
+    if (!shown || !tableElement) return;
+    const row = Array.from(tableElement.querySelectorAll('tr[data-plot-id]')).find((element) => element.dataset.plotId === plotId);
+    row?.scrollIntoView({ block: 'nearest' });
+  };
+
+  const rowProps = (plot) => {
+    const isSelected = plot.plotId === selectedId;
+    return {
+      hover: true,
+      selected: isSelected,
+      tabIndex: 0,
+      'aria-selected': isSelected,
+      'data-plot-id': plot.plotId,
+      onClick: (event) => {
+        if (!event.target.closest('button, a, input, label')) selectRow(plot.plotId);
+      },
+      onKeyDown: (event) => {
+        if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
+        event.preventDefault(); // Space must not scroll the page
+        selectRow(plot.plotId);
+      },
+      sx: (theme) => ({
+        cursor: 'pointer',
+        '&:focus-visible': { outline: `2px solid ${theme.palette.primary.main}`, outlineOffset: -2 },
+        ...(isSelected && {
+          '&.Mui-selected, &.Mui-selected:hover': { bgcolor: 'primary.lighter' },
+          '& > td:first-of-type': { boxShadow: `inset 3px 0 0 ${theme.palette.primary.main}` }
+        })
+      })
+    };
+  };
+
+  // Esc clears the selection, but not while typing in a field or with a dialog or menu open.
+  useEffect(() => {
+    if (!selectedId) return undefined;
+    const handleKey = (event) => {
+      if (event.key !== 'Escape') return;
+      if (document.activeElement?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (document.querySelector('[role="dialog"], .MuiModal-root')) return;
+      setPicked(null);
+      setHiddenPick(null);
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [selectedId]);
+
+  // The big picture counts as out of view when less than about 20% of it shows.
+  useEffect(() => {
+    if (!frameElement || typeof IntersectionObserver === 'undefined') return undefined;
+    const observer = new IntersectionObserver(([entry]) => setFrameInView(entry.intersectionRatio >= 0.19), { threshold: [0.2] });
+    observer.observe(frameElement);
+    return () => observer.disconnect();
+  }, [frameElement]);
 
   const crumbs = [
     { label: 'Croplytix', to: '/' },
@@ -265,14 +358,33 @@ export default function FlightDetail() {
                         />
                       </Stack>
 
-                      <FieldOverlay trialId={trialId} flightId={flight.id} version={results.version} />
+                      <FieldOverlay
+                        url={overlay.url}
+                        error={overlay.error}
+                        version={results.version}
+                        field={results.field}
+                        plots={plots}
+                        selectedId={selectedId}
+                        onPick={pickOnPicture}
+                        onFrame={setFrameElement}
+                      />
+                      {overlay.url && frameElement && selectedId && !frameInView && (
+                        <FieldLocator
+                          url={overlay.url}
+                          field={results.field}
+                          plots={plots}
+                          selectedId={selectedId}
+                          onShow={() => frameElement.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                          onClear={clearSelection}
+                        />
+                      )}
 
                       <Stack direction="row" sx={{ gap: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
                         <ToggleButtonGroup
                           exclusive
                           size="small"
                           value={filter}
-                          onChange={(event, value) => value && setFilter(value)}
+                          onChange={(event, value) => value && changeFilter(value)}
                           sx={TOGGLE_SX}
                         >
                           {FILTERS.map((option) => (
@@ -300,7 +412,7 @@ export default function FlightDetail() {
                           size="small"
                           placeholder="Plot, genotype, r5c8"
                           value={search}
-                          onChange={(event) => setSearch(event.target.value)}
+                          onChange={(event) => changeSearch(event.target.value)}
                           startAdornment={
                             <InputAdornment position="start">
                               <SearchOutlined />
@@ -310,7 +422,29 @@ export default function FlightDetail() {
                         />
                       </Stack>
 
+                      {hiddenNote && (
+                        <Alert
+                          severity="info"
+                          variant="outlined"
+                          action={
+                            <Button
+                              size="small"
+                              color="inherit"
+                              onClick={() => {
+                                changeFilter('all');
+                                changeSearch('');
+                              }}
+                            >
+                              Show all
+                            </Button>
+                          }
+                        >
+                          Plot {plotName(plots.find((plot) => plot.plotId === selectedId))} is hidden by the current filter
+                        </Alert>
+                      )}
+
                       <TableContainer
+                        ref={setTableElement}
                         sx={(theme) => ({
                           ...NESTED_PANEL_FRAMED(theme),
                           maxHeight: 560,
@@ -333,7 +467,7 @@ export default function FlightDetail() {
                               </TableHead>
                               <TableBody>
                                 {estimateRows.map((plot) => (
-                                  <TableRow key={plot.plotId} hover>
+                                  <TableRow key={plot.plotId} {...rowProps(plot)}>
                                     <TableCell sx={cell} align="right">
                                       {gridNumber(plot.row) ?? '—'}
                                     </TableCell>
@@ -383,7 +517,7 @@ export default function FlightDetail() {
                               </TableHead>
                               <TableBody>
                                 {rows.map((plot) => (
-                                  <TableRow key={plot.plotId} hover>
+                                  <TableRow key={plot.plotId} {...rowProps(plot)}>
                                     <TableCell sx={{ ...cell, fontWeight: 600 }}>
                                       {plot.plotId}
                                       {plot.row != null && (
