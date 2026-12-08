@@ -10,19 +10,35 @@ update them in the same transaction that creates a flight.
 
 Everything is scoped to the caller's account: a trial id is unique within an
 account, and another account's trial answers 404 like a missing one.
+
+A trial's details can be edited (PATCH; the id never changes), and a trial is
+deleted with all of its flights (DELETE), one flight at a time
+(flights.delete_flight_data).
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Response
 
 from ..auth import User, current_account, current_user
 from ..db import Repo, utcnow
-from ..deps import get_repo
+from ..deps import get_repo, get_store
 from ..ids import slugify, unique_slug
-from ..schemas import Trial, TrialCreate
+from ..schemas import Trial, TrialCreate, TrialUpdate
+from ..storage import ObjectStore
+from .flights import delete_flight_data, is_busy
+
+log = logging.getLogger("croplytix.trials")
 
 router = APIRouter(prefix="/trials", tags=["trials"])
+
+
+def _name_taken(repo: Repo, account: str, name: str, ignore: str | None = None) -> bool:
+    """Name uniqueness is enforced here, not only in the dialog: the UI check
+    only knows about trials it has loaded. Unique within the account."""
+    return any(t["name"].lower() == name.lower() and t["id"] != ignore for t in repo.list_trials(account))
 
 
 def _grid_plots(flights: list[dict]) -> int:
@@ -64,9 +80,7 @@ def create_trial(
     account: str = Depends(current_account),
     repo: Repo = Depends(get_repo),
 ):
-    # Name uniqueness is enforced here, not only in the dialog: the UI check
-    # only knows about trials it has loaded. Unique within the account.
-    if any(t["name"].lower() == body.name.lower() for t in repo.list_trials(account)):
+    if _name_taken(repo, account, body.name):
         raise HTTPException(409, f"A trial named '{body.name}' already exists.")
 
     doc = {
@@ -86,3 +100,58 @@ def get_trial(trial_id: str, account: str = Depends(current_account), repo: Repo
     if not trial:
         raise HTTPException(404, f"No trial with id '{trial_id}'.")
     return _with_stats(trial, repo.list_flights(account, trial_id))
+
+
+@router.patch("/{trial_id}", response_model=Trial)
+def update_trial(body: TrialUpdate, trial_id: str, account: str = Depends(current_account), repo: Repo = Depends(get_repo)):
+    """Changes a trial's name, crop, site or season. Only the fields sent change;
+    the id never does."""
+    trial = repo.get_trial(account, trial_id)
+    if not trial:
+        raise HTTPException(404, f"No trial with id '{trial_id}'.")
+    fields = body.model_dump(exclude_none=True)
+    if "name" in fields and _name_taken(repo, account, fields["name"], ignore=trial_id):
+        raise HTTPException(409, f"A trial named '{fields['name']}' already exists.")
+    if fields:
+        repo.update_trial(account, trial_id, fields)
+    return _with_stats({**trial, **fields}, repo.list_flights(account, trial_id))
+
+
+@router.delete("/{trial_id}", status_code=204)
+def delete_trial(
+    trial_id: str,
+    user: User = Depends(current_user),
+    account: str = Depends(current_account),
+    repo: Repo = Depends(get_repo),
+    store: ObjectStore = Depends(get_store),
+):
+    """Deletes a trial and all of its flights. Nothing is removed while a job is
+    still working on any of them (409). The flights go one at a time; if one
+    fails, the delete stops there, keeps the trial and the flights not yet
+    deleted, and names that flight. Calling it again finishes the job."""
+    if not repo.get_trial(account, trial_id):
+        raise HTTPException(404, f"No trial with id '{trial_id}'.")
+    flights = repo.list_flights(account, trial_id)
+    busy = [f for f in flights if is_busy(f)]
+    if busy:
+        count = len(busy)
+        raise HTTPException(
+            409,
+            f"{count} flight{'' if count == 1 else 's'} in this trial {'is' if count == 1 else 'are'} still being processed. "
+            "Wait until they finish, then delete the trial.",
+        )
+    by = user.email or user.uid
+    for flight in flights:
+        try:
+            removed = delete_flight_data(flight, repo, store)
+        except Exception as exc:
+            log.exception("trial delete stopped: account=%s trial=%s flight=%s by=%s", account, trial_id, flight["id"], by)
+            raise HTTPException(
+                500,
+                f"The trial could not be deleted completely: flight {flight.get('flightDate') or ''} ({flight['id']}) "
+                f"could not be removed ({type(exc).__name__}). Try again to finish the delete.",
+            ) from exc
+        log.info("flight deleted: account=%s trial=%s flight=%s objects=%d by=%s", account, trial_id, flight["id"], removed, by)
+    repo.delete_trial(account, trial_id)
+    log.info("trial deleted: account=%s trial=%s flights=%d by=%s", account, trial_id, len(flights), by)
+    return Response(status_code=204)

@@ -20,6 +20,7 @@ import LinearProgress from '@mui/material/LinearProgress';
 import { isWorking } from 'api/trials';
 import FlightStatusChip from 'sections/trials/FlightStatusChip';
 import { FlightUploadStatus } from 'sections/trials/FlightUpload';
+import FlightDeleteAction from 'sections/trials/FlightDeleteAction';
 
 // assets
 import CloudUploadOutlined from '@ant-design/icons/CloudUploadOutlined';
@@ -176,6 +177,7 @@ export default function RunsTable({ runs = [], highlightId = null, onOpenRun, on
                         {run.flagged > 0 ? 'Review' : 'View'}
                       </Button>
                     )}
+                    <FlightDeleteAction flight={run} />
                   </Stack>
                 </TableCell>
               </TableRow>

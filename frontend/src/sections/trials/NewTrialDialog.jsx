@@ -43,7 +43,13 @@ function countRosterRows(text) {
 
 // ==============================|| TRIALS - NEW TRIAL DIALOG ||============================== //
 
-export default function NewTrialDialog({ open, onClose, onCreate, trials = [], busy = false, error = null }) {
+/**
+ * Creates a trial, or with `trial` edits that trial's details: the same form,
+ * filled in, titled "Edit trial", with no plot roster. `onCreate` gets the form
+ * either way.
+ */
+export default function NewTrialDialog({ open, onClose, onCreate, trial = null, trials = [], busy = false, error = null }) {
+  const editing = Boolean(trial);
   const [values, setValues] = useState(EMPTY);
   const [roster, setRoster] = useState(null);
   const [rosterError, setRosterError] = useState(null);
@@ -51,11 +57,11 @@ export default function NewTrialDialog({ open, onClose, onCreate, trials = [], b
   // reset whenever the dialog is reopened so it never shows a stale draft
   useEffect(() => {
     if (open) {
-      setValues(EMPTY);
+      setValues(trial ? { name: trial.name, crop: trial.crop, site: trial.site, season: trial.season } : EMPTY);
       setRoster(null);
       setRosterError(null);
     }
-  }, [open]);
+  }, [open, trial]);
 
   const crops = useMemo(() => [...new Set(trials.map((t) => t.crop))].sort(), [trials]);
   const sites = useMemo(() => [...new Set(trials.map((t) => t.site))].sort(), [trials]);
@@ -71,7 +77,7 @@ export default function NewTrialDialog({ open, onClose, onCreate, trials = [], b
   };
 
   // The API enforces uniqueness too (409); this just saves a round trip for trials already loaded.
-  const duplicate = trials.some((t) => t.name.toLowerCase() === trimmed.name.toLowerCase());
+  const duplicate = trials.some((t) => t.id !== trial?.id && t.name.toLowerCase() === trimmed.name.toLowerCase());
   const canSubmit = Boolean(trimmed.name && trimmed.crop && trimmed.site) && !duplicate && !busy;
 
   const handleRosterSelect = (fileList) => {
@@ -93,7 +99,7 @@ export default function NewTrialDialog({ open, onClose, onCreate, trials = [], b
 
   const handleSubmit = () => {
     if (!canSubmit) return;
-    onCreate({ ...trimmed, plots: roster?.plots || 0, rosterFile: roster?.name || null });
+    onCreate(editing ? trimmed : { ...trimmed, plots: roster?.plots || 0, rosterFile: roster?.name || null });
   };
 
   return (
@@ -116,9 +122,11 @@ export default function NewTrialDialog({ open, onClose, onCreate, trials = [], b
     >
       <DialogTitle id="new-trial-title" sx={{ pr: 7, py: 2 }}>
         <Stack sx={{ gap: 0.25 }}>
-          <Typography variant="h4">New trial</Typography>
+          <Typography variant="h4">{editing ? 'Edit trial' : 'New trial'}</Typography>
           <Typography variant="caption" color="text.secondary">
-            A trial owns its plot roster and collects flights across a season
+            {editing
+              ? 'Change the name, crop, site or season. Its flights and results stay as they are.'
+              : 'A trial owns its plot roster and collects flights across a season'}
           </Typography>
         </Stack>
         <IconButton aria-label="Close" color="secondary" onClick={onClose} sx={{ position: 'absolute', right: 12, top: 14 }}>
@@ -187,43 +195,47 @@ export default function NewTrialDialog({ open, onClose, onCreate, trials = [], b
             <TextField id="trial-season" size="small" fullWidth value={values.season} onChange={set('season')} />
           </FormField>
 
-          <Divider />
+          {!editing && <Divider />}
 
           {/* ---- plot roster ---- */}
-          <Stack sx={{ gap: 1 }}>
-            <Stack direction="row" sx={{ gap: 1, alignItems: 'baseline' }}>
-              <Typography variant="subtitle1">Plot roster</Typography>
-              <Chip size="small" label="Optional" sx={{ height: 18, fontSize: '0.7rem', bgcolor: 'grey.100', color: 'text.secondary' }} />
+          {!editing && (
+            <Stack sx={{ gap: 1 }}>
+              <Stack direction="row" sx={{ gap: 1, alignItems: 'baseline' }}>
+                <Typography variant="subtitle1">Plot roster</Typography>
+                <Chip size="small" label="Optional" sx={{ height: 18, fontSize: '0.7rem', bgcolor: 'grey.100', color: 'text.secondary' }} />
+              </Stack>
+              <Typography variant="caption" color="text.secondary">
+                A CSV of <code>plot_id, genotype, rep</code> — your field book or plot map. This is what each flight&apos;s shapefile gets
+                checked against, so a mis-exported shapefile is caught before it produces numbers. You can add it later from trial settings.
+              </Typography>
+              <FileDropCard
+                label="Drop plot roster"
+                hint=".csv / .tsv — one row per plot"
+                accept=".csv,.tsv,.txt"
+                icon={<TableOutlined />}
+                error={rosterError}
+                staged={roster && { name: roster.name, meta: [formatBytes(roster.bytes), `${roster.plots} plots`] }}
+                onSelect={handleRosterSelect}
+                onClear={() => {
+                  setRoster(null);
+                  setRosterError(null);
+                }}
+              />
             </Stack>
-            <Typography variant="caption" color="text.secondary">
-              A CSV of <code>plot_id, genotype, rep</code> — your field book or plot map. This is what each flight&apos;s shapefile gets
-              checked against, so a mis-exported shapefile is caught before it produces numbers. You can add it later from trial settings.
-            </Typography>
-            <FileDropCard
-              label="Drop plot roster"
-              hint=".csv / .tsv — one row per plot"
-              accept=".csv,.tsv,.txt"
-              icon={<TableOutlined />}
-              error={rosterError}
-              staged={roster && { name: roster.name, meta: [formatBytes(roster.bytes), `${roster.plots} plots`] }}
-              onSelect={handleRosterSelect}
-              onClear={() => {
-                setRoster(null);
-                setRosterError(null);
-              }}
-            />
-          </Stack>
+          )}
 
           {/* ---- what is derived ---- */}
-          <Stack direction="row" sx={{ gap: 1, alignItems: 'flex-start' }}>
-            <Box sx={{ color: 'text.disabled', fontSize: '0.85rem', display: 'flex', mt: 0.2 }}>
-              <InfoCircleOutlined />
-            </Box>
-            <Typography variant="caption" color="text.secondary">
-              Flights, processed counts, review status and last activity are derived as imagery comes in — there is nothing to enter for
-              them, and they stay at zero until the first flight is uploaded.
-            </Typography>
-          </Stack>
+          {!editing && (
+            <Stack direction="row" sx={{ gap: 1, alignItems: 'flex-start' }}>
+              <Box sx={{ color: 'text.disabled', fontSize: '0.85rem', display: 'flex', mt: 0.2 }}>
+                <InfoCircleOutlined />
+              </Box>
+              <Typography variant="caption" color="text.secondary">
+                Flights, processed counts, review status and last activity are derived as imagery comes in — there is nothing to enter for
+                them, and they stay at zero until the first flight is uploaded.
+              </Typography>
+            </Stack>
+          )}
         </Stack>
       </DialogContent>
 
@@ -243,7 +255,7 @@ export default function NewTrialDialog({ open, onClose, onCreate, trials = [], b
           Cancel
         </Button>
         <Button variant="contained" disabled={!canSubmit} onClick={handleSubmit}>
-          {busy ? 'Creating…' : 'Create trial'}
+          {editing ? (busy ? 'Saving…' : 'Save') : busy ? 'Creating…' : 'Create trial'}
         </Button>
       </DialogActions>
     </Dialog>
@@ -254,6 +266,7 @@ NewTrialDialog.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func.isRequired,
   onCreate: PropTypes.func.isRequired,
+  trial: PropTypes.object,
   trials: PropTypes.array,
   busy: PropTypes.bool,
   error: PropTypes.string

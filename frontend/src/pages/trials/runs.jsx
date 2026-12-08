@@ -14,6 +14,7 @@ import LinearProgress from '@mui/material/LinearProgress';
 import PageHeader from 'components/PageHeader';
 import TrialTabs from 'sections/trials/TrialTabs';
 import RunsTable from 'sections/trials/RunsTable';
+import TrialActions from 'sections/trials/TrialActions';
 import { apiDownload } from 'api/client';
 import { flightsKey, trialSubtitle, useFlights, useTrial } from 'api/trials';
 
@@ -99,9 +100,12 @@ export default function TrialRuns() {
           title={trial.name}
           subtitle={trialSubtitle(trial)}
           actions={
-            <Button variant="contained" startIcon={<PlusOutlined />} onClick={goToUpload}>
-              Upload imagery
-            </Button>
+            <Stack direction="row" sx={{ gap: 1, alignItems: 'center' }}>
+              <Button variant="contained" startIcon={<PlusOutlined />} onClick={goToUpload}>
+                Upload imagery
+              </Button>
+              <TrialActions trial={trial} onDeleted={() => navigate('/trials', { replace: true })} />
+            </Stack>
           }
         />
       </Grid>

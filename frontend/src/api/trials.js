@@ -92,6 +92,21 @@ export function createTrial(form) {
   return apiFetch(trialsKey(), { method: 'POST', json: form });
 }
 
+/** PATCH /api/trials/{id}: the trial's name, crop, site or season. The id never changes. Answers the trial. */
+export function updateTrial(trialId, form) {
+  return apiFetch(trialKey(trialId), { method: 'PATCH', json: form });
+}
+
+/** DELETE /api/trials/{id}: the trial and all of its flights, results, reviews and brush corrections. */
+export function deleteTrial(trialId) {
+  return apiFetch(trialKey(trialId), { method: 'DELETE' });
+}
+
+/** DELETE /api/trials/{id}/flights/{fid}: the flight, its files, results, reviews and brush corrections. */
+export function deleteFlight(trialId, flightId) {
+  return apiFetch(`${flightsKey(trialId)}/${flightId}`, { method: 'DELETE' });
+}
+
 /**
  * POST /api/trials/{id}/flights/{fid}/ingest — builds the flight's map copies
  * (lossless + viewing COG) again, after a failure or for a flight uploaded
