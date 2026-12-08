@@ -1,3 +1,4 @@
+import { clampView, viewForBounds } from './flight-setup/zoomView.js';
 import { plotName, pointInRing, ringBounds, toPixel } from './reviewer/fieldGeometry.js';
 
 // ==============================|| TRIALS - OVERLAY GEOMETRY ||============================== //
@@ -76,4 +77,42 @@ export function labelSpot(ring, width, height, labelWidth, labelHeight, gap = 0)
   const above = minY - gap - labelHeight;
   const y = above >= 0 ? above : clamp(maxY + gap, 0, height - labelHeight);
   return [x, y];
+}
+
+/**
+ * The view (zoomView.js: { zoom, x, y }) that frames a plot's bounds with
+ * `margin` plot widths on each side. The zoom stops at `maxZoom`: the overlay
+ * is stored at most 2000 px wide, so more zoom only shows blur.
+ */
+export function plotView(bounds, w, h, { margin = 1, maxZoom = 6 } = {}) {
+  const view = viewForBounds(bounds, w, h, margin);
+  if (view.zoom <= maxZoom) return view;
+  const [minX, minY, maxX, maxY] = bounds;
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  return clampView({ zoom: maxZoom, x: cx - w / maxZoom / 2, y: cy - h / maxZoom / 2 }, w, h);
+}
+
+/** The image pixel under a pointer at (fx, fy), each a share (0 to 1) of the shown frame, in `view`. */
+export function pointInView(view, fx, fy, w, h) {
+  return [view.x + (fx * w) / view.zoom, view.y + (fy * h) / view.zoom];
+}
+
+/**
+ * The ID `delta` steps from `currentId` in `ids`, or null past either end (no
+ * wrap). With no current ID, or one not in the list, a step forward gives the
+ * first ID and a step back the last.
+ */
+export function stepPlot(ids, currentId, delta) {
+  if (!ids.length) return null;
+  const index = currentId == null ? -1 : ids.indexOf(currentId);
+  if (index < 0) return delta > 0 ? ids[0] : ids[ids.length - 1];
+  return ids[index + delta] ?? null;
+}
+
+/** labelSpot, but kept inside the visible window of `view`, not the whole picture. */
+export function windowLabelSpot(ring, view, w, h, labelWidth, labelHeight, gap = 0) {
+  const shifted = ring.map(([x, y]) => [x - view.x, y - view.y]);
+  const [x, y] = labelSpot(shifted, w / view.zoom, h / view.zoom, labelWidth, labelHeight, gap);
+  return [x + view.x, y + view.y];
 }

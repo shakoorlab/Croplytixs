@@ -1,7 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { labelSpot, overlayWindow, plotAt, plotOutline, plotOutlines } from './overlayGeometry.js';
+import {
+  labelSpot,
+  overlayWindow,
+  plotAt,
+  plotOutline,
+  plotOutlines,
+  plotView,
+  pointInView,
+  stepPlot,
+  windowLabelSpot
+} from './overlayGeometry.js';
 
 // A 2000 × 1000 px field window at 2 cm per pixel, its top-left corner at (651000, 1814020) in UTM.
 const FIELD = { width: 2000, height: 1000, transform: [0.02, 0, 651000, 0, -0.02, 1814020] };
@@ -84,4 +94,65 @@ test('the label stays inside the picture', () => {
   assert.deepEqual(labelSpot(ring, 100, 50, 40, 8, 2), [0, 14]); // no room above: below, moved in from the left edge
   assert.deepEqual(labelSpot(box(40, 30, 60, 40), 100, 50, 20, 8, 2), [40, 20]); // room above: centred above
   assert.deepEqual(labelSpot(box(90, 45, 99, 49), 100, 50, 30, 8, 2), [70, 35]); // bottom-right corner
+});
+
+// A 1000 × 500 px picture for the zoom helpers.
+const W = 1000;
+const H = 500;
+const centre = (view) => [view.x + W / view.zoom / 2, view.y + H / view.zoom / 2];
+
+test('zoom to a small plot stops at 6, centred on it and inside the picture', () => {
+  const view = plotView([500, 250, 510, 255], W, H);
+  assert.equal(view.zoom, 6);
+  near([centre(view)], [[505, 252.5]]);
+  // in a corner, the window stays inside the picture
+  const corner = plotView([0, 0, 10, 5], W, H);
+  assert.equal(corner.zoom, 6);
+  assert.deepEqual([corner.x, corner.y], [0, 0]);
+  const far = plotView([990, 495, 1000, 500], W, H);
+  near([[far.x + W / far.zoom, far.y + H / far.zoom]], [[W, H]]);
+});
+
+test('zoom to a big plot stays below the cap', () => {
+  const view = plotView([400, 200, 600, 300], W, H); // 200 × 100 px, one plot width each side
+  assert.ok(Math.abs(view.zoom - 5 / 3) < 1e-9);
+  near([centre(view)], [[500, 250]]);
+  assert.equal(plotView([400, 200, 410, 205], W, H, { maxZoom: 3 }).zoom, 3);
+});
+
+test('a pointer maps to the image pixel at fit and when zoomed', () => {
+  assert.deepEqual(pointInView({ zoom: 1, x: 0, y: 0 }, 0.5, 0.5, W, H), [500, 250]);
+  assert.deepEqual(pointInView({ zoom: 1, x: 0, y: 0 }, 1, 0, W, H), [1000, 0]);
+  // zoom 4: the window is 250 × 125 px from (100, 50)
+  assert.deepEqual(pointInView({ zoom: 4, x: 100, y: 50 }, 0.5, 0.5, W, H), [225, 112.5]);
+  assert.deepEqual(pointInView({ zoom: 4, x: 100, y: 50 }, 0, 1, W, H), [100, 175]);
+});
+
+test('a step through the plots stops at both ends', () => {
+  const ids = ['a', 'b', 'c'];
+  assert.equal(stepPlot(ids, 'a', 1), 'b');
+  assert.equal(stepPlot(ids, 'c', -1), 'b');
+  assert.equal(stepPlot(ids, 'c', 1), null);
+  assert.equal(stepPlot(ids, 'a', -1), null);
+});
+
+test('a step with no current plot starts at an end, and an empty list gives nothing', () => {
+  const ids = ['a', 'b', 'c'];
+  assert.equal(stepPlot(ids, null, 1), 'a');
+  assert.equal(stepPlot(ids, null, -1), 'c');
+  assert.equal(stepPlot(ids, 'gone', 1), 'a');
+  assert.equal(stepPlot(ids, 'gone', -1), 'c');
+  assert.equal(stepPlot([], null, 1), null);
+  assert.equal(stepPlot([], 'a', -1), null);
+});
+
+test('the label stays inside the visible window when the plot is at its edge', () => {
+  const view = { zoom: 4, x: 100, y: 50 }; // window x 100 to 350, y 50 to 175
+  // a plot at the window's top-right corner: no room above, none to the right
+  const [x, y] = windowLabelSpot(box(330, 50, 350, 60), view, W, H, 40, 8, 2);
+  assert.deepEqual([x, y], [310, 62]);
+  assert.ok(x >= 100 && x + 40 <= 350 && y >= 50 && y + 8 <= 175);
+  // at fit it is the same as labelSpot
+  const ring = box(40, 30, 60, 40);
+  assert.deepEqual(windowLabelSpot(ring, { zoom: 1, x: 0, y: 0 }, 100, 50, 20, 8, 2), labelSpot(ring, 100, 50, 20, 8, 2));
 });

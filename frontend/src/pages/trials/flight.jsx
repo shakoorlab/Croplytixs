@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import PropTypes from 'prop-types';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
 // material-ui
@@ -27,9 +28,13 @@ import TrialTabs from 'sections/trials/TrialTabs';
 import QcChip from 'sections/trials/QcChip';
 import FlightSummary from 'sections/trials/FlightSummary';
 import FlightProgress from 'sections/trials/FlightProgress';
-import FlightProcessing, { FieldLocator, FieldOverlay, useOverlayUrl } from 'sections/trials/FlightProcessing';
+import FlightProcessing, { FieldOverlay, useOverlayUrl } from 'sections/trials/FlightProcessing';
 import { plotName } from 'sections/trials/reviewer/fieldGeometry';
 import FlightDeleteAction from 'sections/trials/FlightDeleteAction';
+import FieldExpandedView from 'sections/trials/FieldExpandedView';
+import PlotDetailsBar from 'sections/trials/PlotDetailsBar';
+import { stepPlot } from 'sections/trials/overlayGeometry';
+import { arrowStep, scrollWithin } from 'sections/trials/plotSteps';
 import { NESTED_PANEL_FRAMED } from 'sections/trials/surfaces';
 import { useFlight, useFlightResults, useTrial } from 'api/trials';
 import { sourceLabel } from 'sections/trials/RunsTable';
@@ -76,6 +81,114 @@ const TOGGLE_SX = {
     borderColor: 'primary.light'
   }
 };
+
+// ---- the plot table's cells: shared by the table and the plot details row, so both read the same ----
+
+/** The Canopy estimate layout's header cells. */
+function EstimateHeader({ repHeader }) {
+  return (
+    <>
+      <TableCell align="right">Row</TableCell>
+      <TableCell align="right">Column</TableCell>
+      <TableCell>Genotype</TableCell>
+      <TableCell align="right">{repHeader}</TableCell>
+      <TableCell align="right">Canopy (cm²)</TableCell>
+      <TableCell align="right">Canopy (m²)</TableCell>
+      <TableCell>Review</TableCell>
+    </>
+  );
+}
+
+/** One plot's cells in the Canopy estimate layout. */
+function EstimateCells({ plot }) {
+  return (
+    <>
+      <TableCell sx={cell} align="right">
+        {gridNumber(plot.row) ?? '—'}
+      </TableCell>
+      <TableCell sx={cell} align="right">
+        {gridNumber(plot.col) ?? '—'}
+      </TableCell>
+      <TableCell sx={mono}>{plot.genotype ?? '—'}</TableCell>
+      <TableCell sx={cell} align="right">
+        {formatRep(plot.rep)}
+      </TableCell>
+      <TableCell sx={cell} align="right">
+        {formatCm2(plot.areaCm2)}
+      </TableCell>
+      <TableCell sx={cell} align="right">
+        {formatM2(plot.areaM2)}
+      </TableCell>
+      <TableCell>
+        <QcChip qc={plot.qc} edited={plot.decision?.edited} audit={plot.audit} />
+      </TableCell>
+    </>
+  );
+}
+
+/** The Detailed layout's header cells. */
+function DetailedHeader({ repHeader }) {
+  return (
+    <>
+      <TableCell>Plot</TableCell>
+      <TableCell>Genotype</TableCell>
+      <TableCell align="right">{repHeader}</TableCell>
+      <TableCell align="right">Cover in box</TableCell>
+      <TableCell align="right">Canopy</TableCell>
+      <TableCell align="right">Past the box</TableCell>
+      <TableCell align="right">Confidence</TableCell>
+      <TableCell>QC</TableCell>
+      <TableCell>Flag</TableCell>
+    </>
+  );
+}
+
+/** One plot's cells in the Detailed layout. */
+function DetailedCells({ plot }) {
+  return (
+    <>
+      <TableCell sx={{ ...cell, fontWeight: 600 }}>
+        {plot.plotId}
+        {plot.row != null && (
+          <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
+            r{plot.row} c{plot.col}
+          </Typography>
+        )}
+      </TableCell>
+      <TableCell sx={mono}>{plot.genotype ?? '—'}</TableCell>
+      <TableCell sx={mono} align="right">
+        {plot.rep ?? '—'}
+      </TableCell>
+      <TableCell sx={cell} align="right">
+        {plot.cover.toFixed(1)}%
+      </TableCell>
+      <TableCell sx={cell} align="right" title={`${formatNumber(plot.areaCm2)} cm²`}>
+        {plot.areaM2.toFixed(3)} m²
+      </TableCell>
+      <TableCell sx={cell} align="right">
+        {plot.gainM2 > 0.0005 ? `+${plot.gainM2.toFixed(3)} m²` : '—'}
+      </TableCell>
+      <TableCell sx={mono} align="right">
+        <Box component="span" sx={{ color: plot.confidence < 0.6 ? 'warning.main' : 'text.primary' }}>
+          {plot.confidence.toFixed(2)}
+        </Box>
+      </TableCell>
+      <TableCell>
+        <QcChip qc={plot.qc} edited={plot.decision?.edited} audit={plot.audit} />
+      </TableCell>
+      <TableCell>
+        <Typography variant="caption" color={plot.flag ? 'warning.main' : 'text.disabled'}>
+          {plot.flagLabel || '—'}
+        </Typography>
+      </TableCell>
+    </>
+  );
+}
+
+EstimateHeader.propTypes = { repHeader: PropTypes.node };
+EstimateCells.propTypes = { plot: PropTypes.object.isRequired };
+DetailedHeader.propTypes = { repHeader: PropTypes.node };
+DetailedCells.propTypes = { plot: PropTypes.object.isRequired };
 
 // ==============================|| TRIALS - FLIGHT DETAIL ||============================== //
 
@@ -136,9 +249,20 @@ export default function FlightDetail() {
   const [hiddenPick, setHiddenPick] = useState(null);
   const hiddenNote = hiddenPick && hiddenPick === selectedId && !rows.some((plot) => plot.plotId === hiddenPick);
   const [tableElement, setTableElement] = useState(null);
-  const [frameElement, setFrameElement] = useState(null);
-  const [frameInView, setFrameInView] = useState(true);
   const overlay = useOverlayUrl(trialId, flight?.id ?? flightId, summary ? results.version : null);
+  const [zoomToPlot, setZoomToPlot] = useState(false); // the inline picture's switch, not stored
+  const [expanded, setExpanded] = useState(false);
+  // The expanded view steps through the plots in the order the table shows them.
+  const items = view === 'estimate' ? estimateRows : rows;
+  const itemIds = useMemo(() => items.map((plot) => plot.plotId), [items]);
+
+  // The Reviewer works on the flight's current result only.
+  let reviewerHref = null;
+  let reviewerNote = 'Select a plot first';
+  if (selectedId && results && !results.current) reviewerNote = 'The Reviewer opens the current version';
+  else if (selectedId && flight?.status === 'complete') {
+    reviewerHref = `/trials/${trialId}/review/session?flight=${flightId}&plot=${encodeURIComponent(selectedId)}`;
+  }
 
   const clearSelection = () => {
     setPicked(null);
@@ -159,15 +283,47 @@ export default function FlightDetail() {
     setPicked((current) => (current === plotId ? null : plotId));
   };
 
+  /**
+   * Brings the plot's table row into view inside the table's own scroll box,
+   * and returns the row. Never the page: scrollIntoView would also move the
+   * window, away from the picture. The sticky header hides the rows under it.
+   * Not smooth: a held key must keep up.
+   */
+  const scrollToRow = (plotId) => {
+    if (!plotId || !tableElement) return null;
+    const row = Array.from(tableElement.querySelectorAll('tr[data-plot-id]')).find((element) => element.dataset.plotId === plotId);
+    if (row) scrollWithin(tableElement, row, tableElement.querySelector('thead')?.offsetHeight || 0);
+    return row || null;
+  };
+
+  /**
+   * One step through the plots in table order (↑ ↓, and the ▲ ▼ buttons). A
+   * plot hidden by the filter steps to the first or the last plot shown. At
+   * either end nothing changes. Focus on a row moves to the new row.
+   */
+  const stepSelection = (step) => {
+    const next = stepPlot(itemIds, selectedId, step);
+    if (next == null) return;
+    const rowFocused = Boolean(document.activeElement?.matches?.('tr[data-plot-id]'));
+    setPicked(next);
+    setHiddenPick(null);
+    if (expanded) return; // the dialog covers the table; it scrolls on close
+    const row = scrollToRow(next);
+    if (rowFocused) row?.focus({ preventScroll: true });
+  };
+
   // A click on the picture: select the plot (null clears) and bring its row into view.
   const pickOnPicture = (plotId) => {
     setPicked(plotId);
     const shown = plotId && rows.some((plot) => plot.plotId === plotId);
     setHiddenPick(plotId && !shown ? plotId : null);
-    if (!shown || !tableElement) return;
-    const row = Array.from(tableElement.querySelectorAll('tr[data-plot-id]')).find((element) => element.dataset.plotId === plotId);
-    row?.scrollIntoView({ block: 'nearest' });
+    if (shown) scrollToRow(plotId);
   };
+
+  // Back from the expanded view, once it has gone: the table shows where you
+  // got to. Not on close, because the dialog then moves focus back to the
+  // Expand button, which could scroll the page away from the row.
+  const afterExpanded = () => scrollToRow(selectedId);
 
   const rowProps = (plot) => {
     const isSelected = plot.plotId === selectedId;
@@ -210,13 +366,51 @@ export default function FlightDetail() {
     return () => window.removeEventListener('keydown', handleKey);
   }, [selectedId]);
 
-  // The big picture counts as out of view when less than about 20% of it shows.
+  // ↑ ↓ step through the plots while one is selected. Not with a dialog or a
+  // menu open (the expanded view has its own keys), and not where the arrows
+  // already do something (arrowStep). The page must not scroll, even at an end.
+  const stepRef = useRef(stepSelection);
   useEffect(() => {
-    if (!frameElement || typeof IntersectionObserver === 'undefined') return undefined;
-    const observer = new IntersectionObserver(([entry]) => setFrameInView(entry.intersectionRatio >= 0.19), { threshold: [0.2] });
-    observer.observe(frameElement);
-    return () => observer.disconnect();
-  }, [frameElement]);
+    stepRef.current = stepSelection;
+  });
+  useEffect(() => {
+    if (!selectedId) return undefined;
+    const handleKey = (event) => {
+      if (document.querySelector('[role="dialog"], .MuiModal-root')) return;
+      const step = arrowStep(event, { hasSelection: true, activeElement: document.activeElement });
+      if (step == null) return;
+      event.preventDefault();
+      stepRef.current(step);
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [selectedId]);
+
+  // The selected plot's row under the picture, in the table's current layout.
+  const selectedPlot = selectedId ? plots.find((plot) => plot.plotId === selectedId) || null : null;
+  const selectedIndex = selectedId ? itemIds.indexOf(selectedId) : -1;
+  let detailsLabel = '';
+  if (selectedPlot) {
+    detailsLabel =
+      selectedIndex >= 0
+        ? `Plot ${plotName(selectedPlot)} · ${selectedIndex + 1} of ${itemIds.length}`
+        : `Plot ${plotName(selectedPlot)} · not in the current filter`;
+  }
+  const detailsBar = (
+    <PlotDetailsBar
+      plot={selectedPlot}
+      label={detailsLabel}
+      canPrevious={stepPlot(itemIds, selectedId, -1) != null}
+      canNext={stepPlot(itemIds, selectedId, 1) != null}
+      onStep={stepSelection}
+      header={view === 'estimate' ? <EstimateHeader repHeader={repHeader} /> : <DetailedHeader repHeader={repHeader} />}
+      cells={selectedPlot && (view === 'estimate' ? <EstimateCells plot={selectedPlot} /> : <DetailedCells plot={selectedPlot} />)}
+      reviewerHref={reviewerHref}
+      reviewerNote={reviewerNote}
+      onReviewer={() => reviewerHref && navigate(reviewerHref)}
+      onClear={clearSelection}
+    />
+  );
 
   const crumbs = [
     { label: 'Croplytix', to: '/' },
@@ -366,18 +560,30 @@ export default function FlightDetail() {
                         plots={plots}
                         selectedId={selectedId}
                         onPick={pickOnPicture}
-                        onFrame={setFrameElement}
+                        zoomToPlot={zoomToPlot}
+                        onZoomToPlotChange={setZoomToPlot}
+                        onExpand={() => setExpanded(true)}
+                        details={detailsBar}
                       />
-                      {overlay.url && frameElement && selectedId && !frameInView && (
-                        <FieldLocator
-                          url={overlay.url}
-                          field={results.field}
-                          plots={plots}
-                          selectedId={selectedId}
-                          onShow={() => frameElement.scrollIntoView({ behavior: 'smooth', block: 'center' })}
-                          onClear={clearSelection}
-                        />
-                      )}
+                      <FieldExpandedView
+                        open={expanded}
+                        onClose={() => setExpanded(false)}
+                        onExited={afterExpanded}
+                        details={detailsBar}
+                        url={overlay.url}
+                        version={results.version}
+                        field={results.field}
+                        plots={plots}
+                        items={items}
+                        selectedId={selectedId}
+                        onSelect={(plotId) => {
+                          setPicked(plotId);
+                          setHiddenPick(null);
+                        }}
+                        flightLabel={`Flight ${flight.flightDate}`}
+                        reviewerHref={reviewerHref}
+                        reviewerNote={reviewerNote}
+                      />
 
                       <Stack direction="row" sx={{ gap: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
                         <ToggleButtonGroup
@@ -456,37 +662,13 @@ export default function FlightDetail() {
                             <>
                               <TableHead>
                                 <TableRow>
-                                  <TableCell align="right">Row</TableCell>
-                                  <TableCell align="right">Column</TableCell>
-                                  <TableCell>Genotype</TableCell>
-                                  <TableCell align="right">{repHeader}</TableCell>
-                                  <TableCell align="right">Canopy (cm²)</TableCell>
-                                  <TableCell align="right">Canopy (m²)</TableCell>
-                                  <TableCell>Review</TableCell>
+                                  <EstimateHeader repHeader={repHeader} />
                                 </TableRow>
                               </TableHead>
                               <TableBody>
                                 {estimateRows.map((plot) => (
                                   <TableRow key={plot.plotId} {...rowProps(plot)}>
-                                    <TableCell sx={cell} align="right">
-                                      {gridNumber(plot.row) ?? '—'}
-                                    </TableCell>
-                                    <TableCell sx={cell} align="right">
-                                      {gridNumber(plot.col) ?? '—'}
-                                    </TableCell>
-                                    <TableCell sx={mono}>{plot.genotype ?? '—'}</TableCell>
-                                    <TableCell sx={cell} align="right">
-                                      {formatRep(plot.rep)}
-                                    </TableCell>
-                                    <TableCell sx={cell} align="right">
-                                      {formatCm2(plot.areaCm2)}
-                                    </TableCell>
-                                    <TableCell sx={cell} align="right">
-                                      {formatM2(plot.areaM2)}
-                                    </TableCell>
-                                    <TableCell>
-                                      <QcChip qc={plot.qc} edited={plot.decision?.edited} audit={plot.audit} />
-                                    </TableCell>
+                                    <EstimateCells plot={plot} />
                                   </TableRow>
                                 ))}
                                 {rows.length === 0 && (
@@ -504,54 +686,13 @@ export default function FlightDetail() {
                             <>
                               <TableHead>
                                 <TableRow>
-                                  <TableCell>Plot</TableCell>
-                                  <TableCell>Genotype</TableCell>
-                                  <TableCell align="right">{repHeader}</TableCell>
-                                  <TableCell align="right">Cover in box</TableCell>
-                                  <TableCell align="right">Canopy</TableCell>
-                                  <TableCell align="right">Past the box</TableCell>
-                                  <TableCell align="right">Confidence</TableCell>
-                                  <TableCell>QC</TableCell>
-                                  <TableCell>Flag</TableCell>
+                                  <DetailedHeader repHeader={repHeader} />
                                 </TableRow>
                               </TableHead>
                               <TableBody>
                                 {rows.map((plot) => (
                                   <TableRow key={plot.plotId} {...rowProps(plot)}>
-                                    <TableCell sx={{ ...cell, fontWeight: 600 }}>
-                                      {plot.plotId}
-                                      {plot.row != null && (
-                                        <Typography component="span" variant="caption" color="text.secondary" sx={{ ml: 1 }}>
-                                          r{plot.row} c{plot.col}
-                                        </Typography>
-                                      )}
-                                    </TableCell>
-                                    <TableCell sx={mono}>{plot.genotype ?? '—'}</TableCell>
-                                    <TableCell sx={mono} align="right">
-                                      {plot.rep ?? '—'}
-                                    </TableCell>
-                                    <TableCell sx={cell} align="right">
-                                      {plot.cover.toFixed(1)}%
-                                    </TableCell>
-                                    <TableCell sx={cell} align="right" title={`${formatNumber(plot.areaCm2)} cm²`}>
-                                      {plot.areaM2.toFixed(3)} m²
-                                    </TableCell>
-                                    <TableCell sx={cell} align="right">
-                                      {plot.gainM2 > 0.0005 ? `+${plot.gainM2.toFixed(3)} m²` : '—'}
-                                    </TableCell>
-                                    <TableCell sx={mono} align="right">
-                                      <Box component="span" sx={{ color: plot.confidence < 0.6 ? 'warning.main' : 'text.primary' }}>
-                                        {plot.confidence.toFixed(2)}
-                                      </Box>
-                                    </TableCell>
-                                    <TableCell>
-                                      <QcChip qc={plot.qc} edited={plot.decision?.edited} audit={plot.audit} />
-                                    </TableCell>
-                                    <TableCell>
-                                      <Typography variant="caption" color={plot.flag ? 'warning.main' : 'text.disabled'}>
-                                        {plot.flagLabel || '—'}
-                                      </Typography>
-                                    </TableCell>
+                                    <DetailedCells plot={plot} />
                                   </TableRow>
                                 ))}
                                 {rows.length === 0 && (
