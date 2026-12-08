@@ -57,6 +57,7 @@ const ROTATION_STEP = 0.1;
 const ZOOM_STEP = 2;
 const NONE = [];
 const WHEEL_ZOOM = 0.01; // per wheel delta unit: a trackpad pinch sends small deltas, a mouse wheel larger ones
+const LABEL_ZOOM = 3; // row and column labels from this zoom: at fit there are too many to read
 
 // A corner badge that is a button: the readouts that turn on a highlight, and the zoom controls.
 const BADGE_BUTTON = (theme) => ({
@@ -88,6 +89,9 @@ export default function OrthoOverview({
   onInsetChange,
   onComboChange,
   gridKey = null,
+  cellLabels = false,
+  ambiguous = NONE,
+  ambiguousRequest = 0,
   busy = false,
   disabled = false
 }) {
@@ -192,14 +196,33 @@ export default function OrthoOverview({
       ),
     [plots, cmPerPx]
   );
-  // { found, kind: 'overlap' | 'duplicate', step }: on only for the boxes it was made for
+  // Plots whose column the page could not be sure of (rows and columns from
+  // positions), one at a time, as indices into `plots`.
+  const ambiguousGroups = useMemo(() => ambiguous.map((index) => [index]), [ambiguous]);
+  // { found, ambiguous, kind: 'overlap' | 'duplicate' | 'ambiguous', step }: on only for the boxes it was made for
   const [highlightState, setHighlightState] = useState(null);
-  const highlight = highlightState?.found === found ? highlightState : null;
-  const highlightItems = highlight ? (highlight.kind === 'overlap' ? found.overlaps : found.duplicateGroups) : NONE;
+  const highlight = highlightState?.found === found && highlightState?.ambiguous === ambiguous ? highlightState : null;
+  const highlightItems = highlight
+    ? { overlap: found.overlaps, duplicate: found.duplicateGroups, ambiguous: ambiguousGroups }[highlight.kind]
+    : NONE;
   const highlighted = useMemo(() => new Set(highlightItems.flat()), [highlightItems]);
   const duplicatedLabel = `${found.duplicateGroups.length} ${found.duplicateGroups.length === 1 ? 'plot is' : 'plots are'} duplicated`;
+  const ambiguousLabel = `${ambiguous.length} ${ambiguous.length === 1 ? 'plot' : 'plots'} to check`;
 
-  const toggleHighlight = (kind) => setHighlightState(highlight?.kind === kind ? null : { found, kind, step: -1 });
+  const toggleHighlight = (kind) => setHighlightState(highlight?.kind === kind ? null : { found, ambiguous, kind, step: -1 });
+
+  // The mapping card's "Show in overview" asks for the ambiguous plots: each new
+  // request turns their highlight on (set while rendering, as React advises for
+  // state that follows a prop) and brings the preview into view.
+  const [firstRequest] = useState(ambiguousRequest);
+  const [seenRequest, setSeenRequest] = useState(ambiguousRequest);
+  if (ambiguousRequest !== seenRequest) {
+    setSeenRequest(ambiguousRequest);
+    setHighlightState({ found, ambiguous, kind: 'ambiguous', step: -1 });
+  }
+  useEffect(() => {
+    if (seenRequest !== firstRequest) frameRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [seenRequest, firstRequest]);
   const nextHighlight = () => {
     if (!highlight || !highlightItems.length) return;
     const step = (highlight.step + 1) % highlightItems.length;
@@ -262,6 +285,11 @@ export default function OrthoOverview({
   };
 
   const isNudged = offset.dxCm !== 0 || offset.dyCm !== 0 || offset.rotDeg !== 0;
+
+  // A point in the part of the overview in view, with a margin: the nudge moves the boxes a little.
+  const margin = w / view.zoom / 10;
+  const inView = (x, y) =>
+    x > view.x - margin && x < view.x + w / view.zoom + margin && y > view.y - margin && y < view.y + h / view.zoom + margin;
 
   return (
     <MainCard
@@ -375,12 +403,24 @@ export default function OrthoOverview({
               {duplicatedLabel}
             </Box>
           )}
+          {ambiguous.length > 0 && (
+            <Box
+              component="button"
+              type="button"
+              onClick={() => toggleHighlight('ambiguous')}
+              aria-pressed={highlight?.kind === 'ambiguous'}
+              aria-label={`${ambiguousLabel}: close to the halfway point between two columns. ${highlight?.kind === 'ambiguous' ? 'Hide' : 'Show'} them on the preview.`}
+              sx={(theme) => ({ ...BADGE_BUTTON(theme), color: 'warning.main', borderColor: 'warning.light' })}
+            >
+              {ambiguousLabel}
+            </Box>
+          )}
           {highlight && (
             <Box
               component="button"
               type="button"
               onClick={nextHighlight}
-              aria-label={`Zoom to the next ${highlight.kind === 'overlap' ? 'overlapping pair' : 'duplicated plot'}`}
+              aria-label={`Zoom to the next ${{ overlap: 'overlapping pair', duplicate: 'duplicated plot', ambiguous: 'plot to check' }[highlight.kind]}`}
               sx={BADGE_BUTTON}
             >
               Next{highlight.step >= 0 ? ` · ${highlight.step + 1} of ${highlightItems.length}` : ''}
@@ -507,7 +547,7 @@ export default function OrthoOverview({
                   />
                 );
               })}
-              {/* overlapping or duplicated boxes, in red over their outline */}
+              {/* overlapping, duplicated or ambiguous boxes, in red over their outline */}
               {highlighted.size > 0 &&
                 rings.map((plot, index) =>
                   highlighted.has(index) ? (
@@ -539,6 +579,30 @@ export default function OrthoOverview({
                       style={{ fontSize: 13 / view.zoom, fontFamily: 'ui-monospace, monospace', fontWeight: 600 }}
                     >
                       {plot.plotId}
+                    </text>
+                  );
+                })}
+              {/* Rows and columns from positions: r{row}_c{col} on each box in view, once zoomed in.
+                  In overview pixels, so divided by the zoom to keep the label's size on screen. */}
+              {cellLabels &&
+                view.zoom >= LABEL_ZOOM &&
+                rings.map((plot, index) => {
+                  if (plot.row == null || plot.row === '') return null;
+                  const [cx, cy] = ringCentroid(plot.ring);
+                  if (!inView(cx, cy)) return null;
+                  return (
+                    <text
+                      key={`cell-${index}`}
+                      x={cx}
+                      y={cy + 3.5 / view.zoom}
+                      textAnchor="middle"
+                      fill="#ffffff"
+                      stroke="rgba(0,0,0,0.75)"
+                      strokeWidth={3 / view.zoom}
+                      paintOrder="stroke"
+                      style={{ fontSize: 11 / view.zoom, fontFamily: 'ui-monospace, monospace', fontWeight: 600, pointerEvents: 'none' }}
+                    >
+                      r{plot.row}_c{plot.col}
                     </text>
                   );
                 })}
@@ -679,6 +743,9 @@ OrthoOverview.propTypes = {
   onInsetChange: PropTypes.func.isRequired,
   onComboChange: PropTypes.func,
   gridKey: PropTypes.any,
+  cellLabels: PropTypes.bool,
+  ambiguous: PropTypes.arrayOf(PropTypes.number),
+  ambiguousRequest: PropTypes.number,
   busy: PropTypes.bool,
   disabled: PropTypes.bool
 };

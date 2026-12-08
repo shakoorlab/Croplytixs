@@ -46,8 +46,9 @@ export function toOverviewPlots(ortho, shapefile, mapping = {}) {
       const closed = source.length > 3 && source[0][0] === source[source.length - 1][0] && source[0][1] === source[source.length - 1][1];
       const vertices = closed ? source.slice(0, -1) : source;
 
-      const ring = vertices.map(([mx, my]) => {
-        const [x, y] = toOrthoCrs ? toOrthoCrs(mx, my) : [mx, my];
+      // in the ortho's CRS: kept for rows and columns from positions (gridPositions.js)
+      const mapRing = vertices.map(([mx, my]) => (toOrthoCrs ? toOrthoCrs(mx, my) : [mx, my]));
+      const ring = mapRing.map(([x, y]) => {
         const [col, row] = applyAffine(inverse, x, y);
         return [col * scaleX, row * scaleY];
       });
@@ -64,6 +65,10 @@ export function toOverviewPlots(ortho, shapefile, mapping = {}) {
         plotId: gridId || value(mapping.plot_id) || String(index + 1).padStart(3, '0'),
         genotype: value(mapping.genotype),
         rep: value(mapping.rep),
+        row: value(mapping.row),
+        col: value(mapping.col),
+        featureIndex: index,
+        mapRing,
         ring
       };
     })

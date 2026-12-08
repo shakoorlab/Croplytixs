@@ -57,3 +57,23 @@ export function sortByGrid(plots) {
     .sort((a, b) => compareKeys(a.key, b.key))
     .map(({ plot }) => plot);
 }
+
+/** A plot's rep: a whole number as one ("2.0" → "2"), other text as it is, "—" when there is none. */
+export function formatRep(value) {
+  if (value == null || String(value).trim() === '') return MISSING;
+  const number = gridNumber(value);
+  return number != null ? String(number) : String(value).trim();
+}
+
+/**
+ * The mapping a result ran with: its stored settings.mapping, so every screen
+ * and both CSVs agree for one version. The flight's current mapping only when
+ * the result has no stored settings.
+ */
+export const resultMapping = (results, flight) => (results?.settings ? results.settings.mapping || {} : flight?.mapping || {});
+
+/** True when the result's reps were numbered automatically at upload. */
+export const repIsAuto = (mapping) => mapping?.repSource === 'auto';
+
+/** The Rep column's header for a result's mapping. */
+export const repLabel = (mapping) => (repIsAuto(mapping) ? 'Rep (auto)' : 'Rep');

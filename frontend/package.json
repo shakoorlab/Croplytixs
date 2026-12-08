@@ -9,7 +9,7 @@
     "lint": "eslint \"src/**/*.{js,jsx,ts,tsx}\"",
     "lint:fix": "eslint --fix \"src/**/*.{js,jsx,ts,tsx}\"",
     "prettier": "prettier --write \"src/**/*.{js,jsx,ts,tsx}\"",
-    "test": "node --test src/api/uploadSession.test.js src/api/filename.test.js src/sections/trials/reviewer/fieldGeometry.test.js src/sections/trials/plotEstimate.test.js src/sections/trials/flight-setup/geo/gridCrs.test.js src/sections/trials/flight-setup/zoomView.test.js src/sections/trials/flight-setup/plotOverlaps.test.js"
+    "test": "node --test src/api/uploadSession.test.js src/api/filename.test.js src/sections/trials/reviewer/fieldGeometry.test.js src/sections/trials/plotEstimate.test.js src/sections/trials/flight-setup/geo/gridCrs.test.js src/sections/trials/flight-setup/zoomView.test.js src/sections/trials/flight-setup/plotOverlaps.test.js src/sections/trials/flight-setup/geo/gridPositions.test.js src/sections/trials/flight-setup/plotIdentity.test.js"
   },
   "dependencies": {
     "@ant-design/colors": "7.2.1",

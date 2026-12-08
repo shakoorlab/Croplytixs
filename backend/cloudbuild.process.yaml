@@ -14,4 +14,6 @@ substitutions:
   _IMAGE: us-central1-docker.pkg.dev/${PROJECT_ID}/cloud-run-source-deploy/croplytix-process:latest
 options:
   dynamicSubstitutions: true
+  # Needed when the build runs as a named service account (--service-account).
+  logging: CLOUD_LOGGING_ONLY
 timeout: 1800s

@@ -98,7 +98,7 @@ PLOT = {
 }  # fmt: skip
 
 
-def store_result(repo, store, flight, version, current=True):
+def store_result(repo, store, flight, version, current=True, settings=None):
     prefix = f"{flight['storagePrefix']}/results/v{version}"
     files = {"plots": f"{prefix}/plots.json", "csv": f"{prefix}/canopy.csv", "overlay": f"{prefix}/overlay.webp"}
     store.put(files["plots"], io.BytesIO(json.dumps([PLOT]).encode()))
@@ -108,7 +108,7 @@ def store_result(repo, store, flight, version, current=True):
         "id": f"{flight['id']}:v{version}", "flightId": flight["id"], "accountId": flight["accountId"], "trialId": flight["trialId"],
         "trialKey": flight["trialKey"], "version": version, "createdAt": f"2026-11-1{version}T10:00:00+00:00",
         "model": {"id": "yam-canopy-unet-v1", "label": "Yam canopy U-Net · v1", "version": "1"},
-        "settings": {"watershed": {}}, "field": {"gsdCm": 2.3}, "warnings": [], "timings": {},
+        "settings": settings or {"watershed": {}}, "field": {"gsdCm": 2.3}, "warnings": [], "timings": {},
         "summary": {"plots": 1, "meanCover": 41.91, "flaggedTotal": 0, "pending": 0, "canopyCountedM2": 1.57},
         "files": files,
     }  # fmt: skip
@@ -157,7 +157,8 @@ def test_the_full_csv_is_the_default_and_unchanged(client, repo, store, trial):
     flight = repo.get_flight_unscoped(ready(client, repo, trial)["id"])
     store_result(repo, store, flight, 1)
     default = client.get(path(trial, flight, "/results/csv"))
-    assert default.content == b"file,row,review,reviewed_by,reviewed_at\nr1_c1,1,,,\n"
+    # every old column, in its place; rep_source last (empty: this result records no rep source)
+    assert default.content == b"file,row,review,reviewed_by,reviewed_at,rep_source\nr1_c1,1,,,,\n"
     assert client.get(path(trial, flight, "/results/csv?format=full")).content == default.content
 
 
@@ -176,7 +177,7 @@ def test_the_cirad_csv_names_the_trial_and_site(client, repo, store):
     r = client.get(path(trial, flight, "/results/csv?format=cirad"))
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
     assert 'attachment; filename="CanopyEstimate_RoujolA_2026-08-20_v1.csv"' == r.headers["content-disposition"]
-    assert r.content.decode("utf-8-sig").splitlines()[1] == "TEST-RoujolA,Roujol A,2026-08-20,1,1,5,15690.9,1.5691,passed"
+    assert r.content.decode("utf-8-sig").splitlines()[1] == "TEST-RoujolA,Roujol A,2026-08-20,1,1,5,,,15690.9,1.5691,passed"
     assert r.headers["content-length"] == str(len(r.content))
 
 
@@ -197,7 +198,24 @@ def test_the_cirad_csv_without_a_version_is_the_current_one(client, repo, store,
         store.put(doc["files"]["csv"], io.BytesIO(f"row,col,canopy_area_cm2,plot_id\n1,1,{version}00.0,1-1\n".encode()))
     r = client.get(path(trial, flight, "/results/csv?format=cirad"))
     assert r.headers["content-disposition"] == 'attachment; filename="CanopyEstimate_Guadeloupe_2026-08-20_v2.csv"'
-    assert r.content.decode("utf-8-sig").splitlines()[1].split(",")[6] == "200.0"
+    assert r.content.decode("utf-8-sig").splitlines()[1].split(",")[8] == "200.0"
+
+
+def test_both_csvs_take_the_rep_source_from_the_versions_stored_mapping(client, repo, store, trial):
+    flight = repo.get_flight_unscoped(ready(client, repo, trial)["id"])
+    auto = {"watershed": {}, "mapping": {"identity": "position", "genotype": "id", "repSource": "auto", "reps": [1, 2]}}
+    doc = store_result(repo, store, flight, 1, current=False, settings=auto)
+    store.put(doc["files"]["csv"], io.BytesIO(b"row,col,genotype,rep,canopy_area_cm2,plot_id\n1,1,126,1,100.0,1-1\n1,2,126,2,90.0,1-2\n"))
+    # version 2 is current and records no rep source; the flight's mapping is not read
+    store_result(repo, store, flight, 2, settings={"watershed": {}, "mapping": {"identity": "single", "plot_id": "id", "rep": ""}})
+    cirad = client.get(path(trial, flight, "/results/csv?format=cirad&version=1")).content.decode("utf-8-sig").splitlines()
+    assert cirad[0] == "Trial,Site,Flight_Date,Row,Column,Genotype,Rep,Rep_Source,Canopy_cm2,Canopy_m2,Review"
+    assert [line.split(",")[5:8] for line in cirad[1:]] == [["126", "1", "auto"], ["126", "2", "auto"]]
+    full = client.get(path(trial, flight, "/results/csv?format=full&version=1")).text.splitlines()
+    assert full[0] == "row,col,genotype,rep,canopy_area_cm2,plot_id,review,reviewed_by,reviewed_at,rep_source"
+    assert all(line.endswith(",auto") for line in full[1:])
+    current = client.get(path(trial, flight, "/results/csv?format=cirad")).content.decode("utf-8-sig").splitlines()
+    assert current[1].split(",")[7] == ""
 
 
 def test_an_unknown_csv_format_is_refused(client, repo, store, trial):

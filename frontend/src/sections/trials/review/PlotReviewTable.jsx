@@ -61,12 +61,15 @@ const numeric = (value) => {
   return value == null || value === '' || Number.isNaN(n) ? null : n;
 };
 
-/** The columns, each with how it sorts. Rep and the change since the previous date only when there is something to show. */
-function columns({ previousDate, hasRep, typicalChange }) {
+/**
+ * The columns, each with how it sorts. Rep and the change since the previous date only when there is something to show.
+ * `repHeader`: the Rep column's header, from the result's stored mapping (repLabel in plotEstimate.js).
+ */
+function columns({ previousDate, hasRep, repHeader, typicalChange }) {
   return [
     { key: 'plot', label: 'Plot', get: (row) => plotOrder(row.plot) },
     { key: 'genotype', label: 'Genotype', get: (row) => numeric(row.plot.genotype) ?? row.plot.genotype ?? null },
-    ...(hasRep ? [{ key: 'rep', label: 'Rep', get: (row) => numeric(row.plot.rep) ?? row.plot.rep ?? null }] : []),
+    ...(hasRep ? [{ key: 'rep', label: repHeader, get: (row) => numeric(row.plot.rep) ?? row.plot.rep ?? null }] : []),
     { key: 'cover', label: 'Cover in box', get: (row) => row.plot.cover, help: 'Canopy inside the plot’s box, as a share of the box.' },
     ...(previousDate
       ? [
@@ -116,14 +119,15 @@ export default function PlotReviewTable({
   previousDate = null,
   typicalChange = null,
   hasRep = false,
+  repHeader = 'Rep',
   onOpen,
   emptyText = 'No plots match.'
 }) {
   const [orderBy, setOrderBy] = useState('plot');
   const [direction, setDirection] = useState('asc');
   const cols = useMemo(
-    () => columns({ previousDate: previous ? previousDate : null, hasRep, typicalChange }),
-    [previous, previousDate, hasRep, typicalChange]
+    () => columns({ previousDate: previous ? previousDate : null, hasRep, repHeader, typicalChange }),
+    [previous, previousDate, hasRep, repHeader, typicalChange]
   );
   const showChange = cols.some((column) => column.key === 'change');
 
@@ -310,6 +314,7 @@ PlotReviewTable.propTypes = {
   previousDate: PropTypes.string,
   typicalChange: PropTypes.number,
   hasRep: PropTypes.bool,
+  repHeader: PropTypes.string,
   onOpen: PropTypes.func,
   emptyText: PropTypes.string
 };

@@ -84,7 +84,9 @@ export function useTrialResults(trialId) {
       return {
         ...flight,
         dap,
-        results: result ? { plots: result.plots, summary: result.summary, version: result.version, model: result.model } : null
+        results: result
+          ? { plots: result.plots, summary: result.summary, version: result.version, model: result.model, settings: result.settings }
+          : null
       };
     });
   }, [flights, resultsQuery.data, planting]);

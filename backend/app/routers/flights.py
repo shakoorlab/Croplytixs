@@ -700,7 +700,8 @@ def download_results_csv(
 ):
     """The result as CSV. `format=full` (the default): the research pipeline's
     columns, then the platform's, then the review: `review` (accepted,
-    corrected, rejected, pending or passed), who and when. `format=cirad`: the
+    corrected, rejected, pending or passed), who and when, then `rep_source`
+    ('auto', 'field' or empty, from the version's stored mapping). `format=cirad`: the
     CIRAD layout (app/export.py). A corrected plot's numbers are the ones
     measured with its brush strokes."""
     flight = _require_flight(account, trial_id, flight_id, repo)
@@ -712,14 +713,18 @@ def download_results_csv(
     reader = csv.DictReader(io.StringIO(b"".join(store.open(doc["files"]["csv"])).decode("utf-8")))
     trial = repo.get_trial(account, trial_id) or {}
     name = export.canopy_filename(trial.get("site"), trial_id, flight.get("flightDate", ""), doc["version"], full=fmt == "full")
+    # from the mapping this version ran with: results never change, the flight's mapping can
+    reps_from = export.rep_source((doc.get("settings") or {}).get("mapping"))
     if fmt == "cirad":
-        data = export.cirad_csv(reader, by_id, trial=trial.get("name", ""), site=trial.get("site", ""), flight_date=flight.get("flightDate", ""))
+        data = export.cirad_csv(
+            reader, by_id, trial=trial.get("name", ""), site=trial.get("site", ""), flight_date=flight.get("flightDate", ""), reps_from=reps_from
+        )
     else:
         out = io.StringIO()
-        writer = csv.DictWriter(out, fieldnames=[*(reader.fieldnames or []), "review", "reviewed_by", "reviewed_at"], lineterminator="\n")
+        writer = csv.DictWriter(out, fieldnames=[*(reader.fieldnames or []), "review", "reviewed_by", "reviewed_at", "rep_source"], lineterminator="\n")
         writer.writeheader()
         for row in reader:
-            writer.writerow({**row, **review.review_fields(by_id.get(row.get("plot_id"), {}))})
+            writer.writerow({**row, **review.review_fields(by_id.get(row.get("plot_id"), {})), "rep_source": reps_from})
         data = out.getvalue().encode("utf-8")
     return Response(
         data,

@@ -23,6 +23,7 @@ import PageHeader from 'components/PageHeader';
 import StatTile from 'components/StatTile';
 import TrialTabs from 'sections/trials/TrialTabs';
 import PlotReviewTable from 'sections/trials/review/PlotReviewTable';
+import { repLabel, resultMapping } from 'sections/trials/plotEstimate';
 import { NESTED_PANEL_FRAMED } from 'sections/trials/surfaces';
 import { useTrialResults } from 'api/results';
 import { trialSubtitle } from 'api/trials';
@@ -318,6 +319,7 @@ export default function TrialReview() {
                     previousDate={previousFlight?.flightDate || null}
                     typicalChange={typicalChange}
                     hasRep={hasRep}
+                    repHeader={repLabel(resultMapping(flight?.results, flight))}
                     onOpen={openReviewer}
                     emptyText="No plots match this filter."
                   />

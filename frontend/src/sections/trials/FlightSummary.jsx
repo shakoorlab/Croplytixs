@@ -182,7 +182,8 @@ export default function FlightSummary({ trialId, flight, onChanged, onUploadCanc
   const [downloadError, setDownloadError] = useState(null);
   const model = MODELS.find((candidate) => candidate.id === flight.modelId || candidate.label === flight.model);
   const { ortho, shapefile, mapping, offset } = flight;
-  const hasPlotGrid = Boolean(mapping?.plot_id || mapping?.row || offset || flight.insetCm != null);
+  const fromPositions = mapping?.identity === 'position'; // rows and columns worked out from where the boxes sit
+  const hasPlotGrid = Boolean(mapping?.plot_id || mapping?.row || fromPositions || offset || flight.insetCm != null);
 
   const download = (file) => {
     setDownloadError(null);
@@ -380,17 +381,19 @@ export default function FlightSummary({ trialId, flight, onChanged, onUploadCanc
         {hasPlotGrid && (
           <Grid size={{ xs: 12, lg: 5 }}>
             <SectionBox title="Plot Grid" icon={<AppstoreOutlined />} accent="warning">
-              {(mapping?.plot_id || mapping?.row) && (
+              {(mapping?.plot_id || mapping?.row || fromPositions) && (
                 <Row label="Plot names" help={HELP.plotIds}>
                   <Stack sx={{ gap: 0.5 }}>
                     <Typography variant="body2">
-                      Plot ID from{' '}
+                      {fromPositions
+                        ? `Rows and columns from box positions (origin ${(mapping.origin || 'top-left').replace('-', ' ')})`
+                        : 'Plot ID from '}
                       {mapping.identity === 'grid' ? (
                         <>
                           <Column name={mapping.row} /> and <Column name={mapping.col} />
                         </>
                       ) : (
-                        <Column name={mapping.plot_id} />
+                        !fromPositions && <Column name={mapping.plot_id} />
                       )}
                     </Typography>
                     {mapping.genotype && (
@@ -403,6 +406,7 @@ export default function FlightSummary({ trialId, flight, onChanged, onUploadCanc
                         Rep from <Column name={mapping.rep} />
                       </Typography>
                     )}
+                    {mapping.repSource === 'auto' && <Typography variant="body2">Rep numbered automatically</Typography>}
                   </Stack>
                 </Row>
               )}
