@@ -127,7 +127,7 @@ def test_the_csv_says_how_each_plot_was_reviewed(client, repo, store, trial):
     r = client.get(path(trial, flight, "/results/csv"))
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
     lines = r.text.strip().splitlines()
-    assert lines[0] == "file,plot_id,canopy_area_cm2,review,reviewed_by,reviewed_at"
+    assert lines[0] == "file,plot_id,canopy_area_cm2,review,reviewed_by,reviewed_at,rep_source"
     assert lines[1].startswith(f"r1_c1_5_t_08-20-26,1-1,120.0,rejected,{TEST_USER.email},2")
-    assert lines[2] == "r1_c2_6_t_08-20-26,A/2,15690.9,passed,,"
+    assert lines[2] == "r1_c2_6_t_08-20-26,A/2,15690.9,passed,,,"
     assert r.headers["content-length"] == str(len(r.content))

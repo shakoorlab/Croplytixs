@@ -16,22 +16,46 @@ def stored(plot_id, row, col, genotype="5", cm2="15690.9", m2="1.5691"):
             "canopy_area_cm2": cm2, "canopy_area_m2": m2, "plot_id": plot_id, "rep": ""}  # fmt: skip
 
 
-def lines(rows, plots=None, trial="TEST-RoujolA", site="Roujol A"):
-    data = export.cirad_csv(rows, plots or {}, trial=trial, site=site, flight_date="2026-08-20")
+def lines(rows, plots=None, trial="TEST-RoujolA", site="Roujol A", reps_from=""):
+    data = export.cirad_csv(rows, plots or {}, trial=trial, site=site, flight_date="2026-08-20", reps_from=reps_from)
     return data.decode("utf-8-sig").splitlines()
 
 
 def test_the_header_is_the_cirad_columns():
-    assert lines([])[0] == "Trial,Site,Flight_Date,Row,Column,Genotype,Canopy_cm2,Canopy_m2,Review"
+    assert lines([])[0] == "Trial,Site,Flight_Date,Row,Column,Genotype,Rep,Rep_Source,Canopy_cm2,Canopy_m2,Review"
 
 
 def test_values_map_to_their_columns():
     rows = [stored("1-1", "1", "2", genotype="TDr 89/02665"), stored("1-2", "2.0", "3", genotype="-5", cm2="120.0", m2="0.012")]
     plots = {"1-1": {"plotId": "1-1", "qc": "passed"}, "1-2": {"plotId": "1-2", "qc": "pending"}}
     assert lines(rows, plots)[1:] == [
-        "TEST-RoujolA,Roujol A,2026-08-20,1,2,TDr 89/02665,15690.9,1.5691,passed",
-        "TEST-RoujolA,Roujol A,2026-08-20,2,3,-5,120.0,0.012,pending",  # "2.0" reads as 2; "-5" is a number, so no quote
+        "TEST-RoujolA,Roujol A,2026-08-20,1,2,TDr 89/02665,,,15690.9,1.5691,passed",
+        "TEST-RoujolA,Roujol A,2026-08-20,2,3,-5,,,120.0,0.012,pending",  # "2.0" reads as 2; "-5" is a number, so no quote
     ]
+
+
+def test_rep_and_its_source_follow_the_genotype():
+    rows = [stored("1-1", "1", "1"), stored("1-2", "1", "2"), stored("1-3", "1", "3"), stored("1-4", "1", "4")]
+    for row, rep in zip(rows, ["2", "1.0", "", "R1"]):
+        row["rep"] = rep
+    out = lines(rows, reps_from="auto")
+    assert [line.split(",")[6:8] for line in out[1:]] == [["2", "auto"], ["1", "auto"], ["", "auto"], ["R1", "auto"]]
+    # an older result that records no rep source: empty on every row
+    assert [line.split(",")[7] for line in lines(rows)[1:]] == ["", "", "", ""]
+
+
+def test_a_rep_that_excel_would_run_is_quoted():
+    row = stored("1-1", "1", "1")
+    row["rep"] = "=1+1"
+    assert lines([row])[1].split(",")[6] == "'=1+1"
+
+
+def test_the_rep_source_comes_from_the_stored_mapping():
+    assert export.rep_source({"repSource": "auto", "rep": ""}) == "auto"
+    assert export.rep_source({"repSource": "field", "rep": "REP"}) == "field"
+    assert export.rep_source({"identity": "grid", "rep": "REP"}) == "field"  # older: a rep field mapped, no repSource
+    assert export.rep_source({"identity": "single", "plot_id": "PLOT", "rep": ""}) == ""
+    assert export.rep_source(None) == ""
 
 
 def test_text_that_excel_would_run_is_quoted():
@@ -53,8 +77,8 @@ def test_a_rejected_plot_keeps_its_numbers_and_a_corrected_one_says_so():
         "1-2": {"plotId": "1-2", "qc": "accepted", "decision": {"decision": "accepted", "edited": True, "by": "a@b.org"}},
     }
     out = lines(rows, plots)
-    assert out[1] == "TEST-RoujolA,Roujol A,2026-08-20,1,1,5,120.0,0.012,rejected"
-    assert out[2] == "TEST-RoujolA,Roujol A,2026-08-20,1,2,5,15690.9,1.5691,corrected"
+    assert out[1] == "TEST-RoujolA,Roujol A,2026-08-20,1,1,5,,,120.0,0.012,rejected"
+    assert out[2] == "TEST-RoujolA,Roujol A,2026-08-20,1,2,5,,,15690.9,1.5691,corrected"
 
 
 def test_plots_without_a_usable_row_and_column_come_last_by_plot_id():

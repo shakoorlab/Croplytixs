@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { formatCm2, formatM2, formatNumber, gridNumber, sortByGrid } from './plotEstimate.js';
+import { formatCm2, formatM2, formatNumber, formatRep, gridNumber, repLabel, resultMapping, sortByGrid } from './plotEstimate.js';
 
 const ids = (plots) => plots.map((plot) => plot.plotId);
 
@@ -77,4 +77,24 @@ test('a missing value shows a dash', () => {
   });
   assert.equal(formatCm2(null), '—');
   assert.equal(formatM2(undefined), '—');
+});
+
+test('a rep is a whole number, text as it is, or a dash when missing', () => {
+  assert.equal(formatRep(2), '2');
+  assert.equal(formatRep('2.0'), '2');
+  assert.equal(formatRep('R1'), 'R1');
+  assert.equal(formatRep(null), '—');
+  assert.equal(formatRep(undefined), '—');
+  assert.equal(formatRep(''), '—');
+});
+
+test('the Rep header follows the mapping stored with the result, not the flight’s', () => {
+  const flight = { mapping: { repSource: 'auto' } };
+  assert.equal(repLabel(resultMapping({ settings: { mapping: { repSource: 'auto' } } }, flight)), 'Rep (auto)');
+  assert.equal(repLabel(resultMapping({ settings: { mapping: { rep: 'REP', repSource: 'field' } } }, flight)), 'Rep');
+  // an older result: stored settings with no rep source
+  assert.equal(repLabel(resultMapping({ settings: { watershed: {} } }, flight)), 'Rep');
+  // no stored settings at all: the flight's current mapping
+  assert.equal(repLabel(resultMapping({ plots: [] }, flight)), 'Rep (auto)');
+  assert.equal(repLabel(resultMapping(null, null)), 'Rep');
 });

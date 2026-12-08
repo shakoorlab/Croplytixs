@@ -123,6 +123,70 @@ def test_read_plots_without_a_mapping_guesses_one(tmp_path):
     assert grid.mapping["identity"] == "grid" and grid.plots[4].genotype == "11"
 
 
+def position_mapping(**changes):
+    """Rows and columns from box positions, as the upload page sends them for write_grid's 6 boxes."""
+    mapping = {
+        "identity": "position", "plot_id": "", "row": "", "col": "", "genotype": "var", "rep": "", "origin": "top-left",
+        "positions": [{"row": 2, "col": 1}, {"row": 2, "col": 2}, {"row": 2, "col": 3}, {"row": 1, "col": 1}, {"row": 1, "col": 2}, None],
+        "repSource": "auto",
+        "reps": [1, 1, 1, 1, 2, None],
+    }  # fmt: skip
+    return {**mapping, **changes}
+
+
+def test_read_plots_takes_rows_and_columns_from_the_positions_sent(tmp_path):
+    grid = read_plots(write_grid(tmp_path / "grid.shp"), CRS, mapping=position_mapping())
+    # the mapping names no plot id, row or column field, and is still not replaced by a guess
+    assert grid.mapping["identity"] == "position"
+    assert [p.plot_id for p in grid.plots] == ["2-1", "2-2", "2-3", "1-1", "1-2"]
+    assert (grid.plots[0].row, grid.plots[0].col) == (2, 1)
+    assert grid.left_out == 1  # the polygon with no position
+    # automatic reps come from the list, not from a rep field
+    assert [p.rep for p in grid.plots] == ["1", "1", "1", "1", "2"]
+
+
+def test_automatic_reps_also_number_a_row_and_column_grid(tmp_path):
+    mapping = {"identity": "grid", "row": "row", "col": "col", "genotype": "var", "rep": "", "repSource": "auto", "reps": [1, 2, 1, 3, 1, 1]}
+    grid = read_plots(write_grid(tmp_path / "grid.shp"), CRS, mapping=mapping)
+    assert [p.rep for p in grid.plots] == ["1", "2", "1", "3", "1", "1"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"positions": []},
+        {"positions": None},
+        {"positions": [{"row": r, "col": 1} for r in range(1, 6)]},  # 5 for 6 polygons
+        {"reps": [1, 1, 1]},
+        {"reps": None},
+    ],
+)
+def test_positions_or_reps_that_do_not_match_the_grid_are_refused(tmp_path, changes):
+    with pytest.raises(GridError, match="do not match the plot grid"):
+        read_plots(write_grid(tmp_path / "grid.shp"), CRS, mapping=position_mapping(**changes))
+
+
+def test_a_repeated_row_and_column_pair_is_refused(tmp_path):
+    positions = [{"row": 1, "col": 1}, {"row": 1, "col": 2}, {"row": 1, "col": 1}, None, None, {"row": 2, "col": 1}]
+    with pytest.raises(GridError, match=r"^1 plot ID appears more than once \(for example 1-1\)\. Map another field, or use From positions\.$"):
+        read_plots(write_grid(tmp_path / "grid.shp"), CRS, mapping=position_mapping(positions=positions))
+
+
+def test_a_repeated_plot_id_is_refused_in_every_mode(tmp_path):
+    import geopandas as gpd
+
+    path = tmp_path / "ids.shp"
+    ids = ["126", "110", "126", "5", "110", "7"]
+    gpd.GeoDataFrame(
+        [{"id": plot_id, "geometry": box(1.0 + n * 1.4, 1.0, 1.92 + n * 1.4, 1.46)} for n, plot_id in enumerate(ids)], crs=CRS
+    ).to_file(path)
+    with pytest.raises(GridError, match=r"^2 plot IDs appear more than once \(for example 126, 110\)\. Map another field, or use From positions\.$"):
+        read_plots(path, CRS, mapping={"identity": "single", "plot_id": "id"})
+    # a flight recorded without a mapping guesses "id" as the plot id, and is refused the same way
+    with pytest.raises(GridError, match="2 plot IDs appear more than once"):
+        read_plots(path, CRS)
+
+
 # ---------------------------------------------------------------------------
 # detect
 # ---------------------------------------------------------------------------

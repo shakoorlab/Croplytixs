@@ -16,7 +16,7 @@ from collections.abc import Iterable
 
 from . import review
 
-CIRAD_COLUMNS = ["Trial", "Site", "Flight_Date", "Row", "Column", "Genotype", "Canopy_cm2", "Canopy_m2", "Review"]
+CIRAD_COLUMNS = ["Trial", "Site", "Flight_Date", "Row", "Column", "Genotype", "Rep", "Rep_Source", "Canopy_cm2", "Canopy_m2", "Review"]
 
 _NUMBER = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$")
 
@@ -53,6 +53,24 @@ def _integer(value: str | None) -> int | None:
     return int(number) if number.is_integer() else None
 
 
+def rep_source(mapping: dict | None) -> str:
+    """Where a result's reps came from, from the mapping stored with that result:
+    'auto' (numbered at upload), 'field' (a rep field), or "" for an older
+    result that records neither."""
+    mapping = mapping or {}
+    if mapping.get("repSource") == "auto":
+        return "auto"
+    if mapping.get("repSource") == "field" or mapping.get("rep"):
+        return "field"
+    return ""
+
+
+def rep_text(value: str | None) -> str:
+    """A stored rep: a whole number as one ("2.0" -> "2"), any other text as it is."""
+    number = _integer(value)
+    return str(number) if number is not None else (value or "")
+
+
 def grid_position(row: dict) -> tuple[int, int] | None:
     """A stored row's (row, col) as integers. None when either is empty or is
     not a whole number: such a plot is placed by its plot id only."""
@@ -68,9 +86,10 @@ def sort_key(row: dict) -> tuple:
     return (0, *position, plot_id) if position else (1, 0, 0, plot_id)
 
 
-def cirad_csv(rows: Iterable[dict], plots_by_id: dict[str, dict], *, trial: str, site: str, flight_date: str) -> bytes:
+def cirad_csv(rows: Iterable[dict], plots_by_id: dict[str, dict], *, trial: str, site: str, flight_date: str, reps_from: str = "") -> bytes:
     """The CIRAD CSV, UTF-8 with a BOM. `rows` are the stored canopy.csv rows;
-    `plots_by_id` holds the merged plots (app/review.py), by plot id."""
+    `plots_by_id` holds the merged plots (app/review.py), by plot id.
+    `reps_from` is the result's rep source (rep_source), the same on every row."""
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(CIRAD_COLUMNS)
@@ -80,7 +99,7 @@ def cirad_csv(rows: Iterable[dict], plots_by_id: dict[str, dict], *, trial: str,
         writer.writerow(
             [
                 safe_text(trial), safe_text(site), flight_date, *position, safe_text(row.get("genotype")),
-                row.get("canopy_area_cm2") or "", row.get("canopy_area_m2") or "", review.review_fields(plot)["review"],
+                safe_text(rep_text(row.get("rep"))), safe_text(reps_from), row.get("canopy_area_cm2") or "", row.get("canopy_area_m2") or "", review.review_fields(plot)["review"],
             ]
         )  # fmt: skip
     return out.getvalue().encode("utf-8-sig")

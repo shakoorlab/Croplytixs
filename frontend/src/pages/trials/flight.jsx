@@ -33,7 +33,16 @@ import { useFlight, useFlightResults, useTrial } from 'api/trials';
 import { sourceLabel } from 'sections/trials/RunsTable';
 import formatRelative from 'utils/formatRelative';
 import { useLocalStorage } from 'hooks/useLocalStorage';
-import { formatCm2, formatM2, formatNumber, gridNumber, sortByGrid } from 'sections/trials/plotEstimate';
+import {
+  formatCm2,
+  formatM2,
+  formatNumber,
+  formatRep,
+  gridNumber,
+  repLabel,
+  resultMapping,
+  sortByGrid
+} from 'sections/trials/plotEstimate';
 
 // assets
 import SearchOutlined from '@ant-design/icons/SearchOutlined';
@@ -111,6 +120,8 @@ export default function FlightDetail() {
       return true;
     });
   }, [plots, filter, search]);
+  // The Rep header follows the mapping this version ran with.
+  const repHeader = repLabel(resultMapping(results, flight));
   const estimateRows = useMemo(() => (view === 'estimate' ? sortByGrid(rows) : NONE), [view, rows]);
 
   const crumbs = [
@@ -305,6 +316,7 @@ export default function FlightDetail() {
                                   <TableCell align="right">Row</TableCell>
                                   <TableCell align="right">Column</TableCell>
                                   <TableCell>Genotype</TableCell>
+                                  <TableCell align="right">{repHeader}</TableCell>
                                   <TableCell align="right">Canopy (cm²)</TableCell>
                                   <TableCell align="right">Canopy (m²)</TableCell>
                                   <TableCell>Review</TableCell>
@@ -321,6 +333,9 @@ export default function FlightDetail() {
                                     </TableCell>
                                     <TableCell sx={mono}>{plot.genotype ?? '—'}</TableCell>
                                     <TableCell sx={cell} align="right">
+                                      {formatRep(plot.rep)}
+                                    </TableCell>
+                                    <TableCell sx={cell} align="right">
                                       {formatCm2(plot.areaCm2)}
                                     </TableCell>
                                     <TableCell sx={cell} align="right">
@@ -333,7 +348,7 @@ export default function FlightDetail() {
                                 ))}
                                 {rows.length === 0 && (
                                   <TableRow>
-                                    <TableCell colSpan={6}>
+                                    <TableCell colSpan={7}>
                                       <Typography variant="body2" color="text.secondary" align="center" sx={{ py: 3 }}>
                                         No plots match.
                                       </Typography>
@@ -348,7 +363,7 @@ export default function FlightDetail() {
                                 <TableRow>
                                   <TableCell>Plot</TableCell>
                                   <TableCell>Genotype</TableCell>
-                                  <TableCell align="right">Rep</TableCell>
+                                  <TableCell align="right">{repHeader}</TableCell>
                                   <TableCell align="right">Cover in box</TableCell>
                                   <TableCell align="right">Canopy</TableCell>
                                   <TableCell align="right">Past the box</TableCell>

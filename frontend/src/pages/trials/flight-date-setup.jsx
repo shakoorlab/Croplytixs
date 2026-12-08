@@ -26,43 +26,12 @@ import { ALTITUDES } from 'sections/trials/flight-setup/constants';
 import { readOrtho, releaseOrtho } from 'sections/trials/flight-setup/geo/readOrtho';
 import { readShapefile } from 'sections/trials/flight-setup/geo/readShapefile';
 import { gridCoverage, toOverviewPlots } from 'sections/trials/flight-setup/geo/toOverviewPlots';
+import { EMPTY_MAPPING, guessMapping, identifyPlots, uploadMapping } from 'sections/trials/flight-setup/plotIdentity';
 
 // assets
 import PictureOutlined from '@ant-design/icons/PictureOutlined';
 import FileZipOutlined from '@ant-design/icons/FileZipOutlined';
 import BorderOuterOutlined from '@ant-design/icons/BorderOuterOutlined';
-
-const EMPTY_MAPPING = { identity: 'single', plot_id: '', row: '', col: '', genotype: '', rep: '' };
-
-/**
- * .dbf column names are whatever the exporter felt like — PLOT_NO, Plot, plot_id,
- * id_parcelle. Guessing from the real field list saves the common case; the user
- * still confirms or corrects it in the mapping card.
- */
-const FIELD_HINTS = {
-  plot_id: [/^plot[_ ]?(no|id|num)?$/i, /parcelle/i, /^id$/i, /plot/i],
-  row: [/^row$/i, /^ligne$/i, /^rang$/i],
-  col: [/^col(umn)?$/i, /^range$/i, /^colonne$/i],
-  genotype: [/^geno(type)?$/i, /^var(iety)?$/i, /accession/i, /entry/i, /cultivar/i],
-  rep: [/^rep(licate)?$/i, /^block$/i, /^bloc$/i]
-};
-
-function guessMapping(fields = []) {
-  const pick = (patterns) => patterns.map((re) => fields.find((f) => re.test(f))).find(Boolean) || '';
-  const plotId = pick(FIELD_HINTS.plot_id);
-  const row = pick(FIELD_HINTS.row);
-  const col = pick(FIELD_HINTS.col);
-
-  return {
-    // no single id column but a row/column pair present → identify by position
-    identity: !plotId && row && col ? 'grid' : 'single',
-    plot_id: plotId,
-    row,
-    col,
-    genotype: pick(FIELD_HINTS.genotype),
-    rep: pick(FIELD_HINTS.rep)
-  };
-}
 
 // ==============================|| TRIALS - FLIGHT DATE SETUP ||============================== //
 
@@ -109,6 +78,18 @@ export default function FlightDateSetup() {
     [hasGrid, ortho, shapefile, mapping]
   );
 
+  // Which plot each polygon is: plot IDs, rows and columns from positions, automatic reps.
+  const identities = useMemo(
+    () => identifyPlots(plots, { mapping, epsg: ortho?.epsg, featureCount: shapefile?.featureCount || 0 }),
+    [plots, mapping, ortho, shapefile]
+  );
+  // The plots to check, as indices into the overview's plots, and the mapping card's request to show them.
+  const ambiguous = useMemo(() => {
+    const flagged = new Set(identities.grid?.ambiguous || []);
+    return identities.plots.flatMap((plot, index) => (flagged.has(plot.featureIndex) ? [index] : []));
+  }, [identities]);
+  const [ambiguousRequest, setAmbiguousRequest] = useState(0);
+
   const coverage = useMemo(() => (plots.length ? gridCoverage(plots, ortho) : 1), [plots, ortho]);
   const plotCount = plots.length || shapefile?.featureCount || 0;
 
@@ -131,10 +112,24 @@ export default function FlightDateSetup() {
     if (hasGrid && conversion?.status !== 'blocked' && !projectionError && coverage < 0.5)
       list.push('Most plots fall outside the orthophoto — wrong shapefile, or wrong flight?');
     if (shapefile && mapping.identity === 'grid' && !(mapping.row && mapping.col)) list.push('Row and column fields are not both mapped.');
-    if (shapefile && mapping.identity !== 'grid' && !mapping.plot_id) list.push('Plot ID field is not mapped.');
+    if (shapefile && mapping.identity === 'single' && !mapping.plot_id) list.push('Plot ID field is not mapped.');
+    if (hasGrid && identities.plots.length && mapping.identity === 'position' && !identities.grid.ok) list.push(identities.grid.error);
+    if (identities.repeated) list.push(identities.repeated);
     if (!config.flightDate) list.push('Flight date is not set.');
     return list;
-  }, [ortho, orthoError, shapefile, shapefileError, projectionError, hasGrid, conversion, coverage, mapping, config.flightDate]);
+  }, [
+    ortho,
+    orthoError,
+    shapefile,
+    shapefileError,
+    projectionError,
+    hasGrid,
+    conversion,
+    coverage,
+    mapping,
+    identities,
+    config.flightDate
+  ]);
 
   // What the Upload button is about to send, shown under it.
   const uploadSummary = useMemo(() => {
@@ -209,7 +204,7 @@ export default function FlightDateSetup() {
       next.files = files; // the parsed view is for the screen; the bytes still go to the API
       setShapefile(next);
       // pre-select the mapping from the real attribute names
-      setMapping(guessMapping(next.fields));
+      setMapping(guessMapping(next.fields, next.features));
       if (!next.featureCount) setShapefileError('That shapefile contains no polygons.');
     } catch (error) {
       setShapefileError(`Could not read that shapefile — ${error.message}`);
@@ -229,15 +224,15 @@ export default function FlightDateSetup() {
   const roster = useMemo(() => {
     if (!shapefile) return { matched: 0, missing: 0, unknown: 0, total: 0 };
     const total = trial?.plots || 0;
-    const ids = new Set(plots.map((plot) => plot.plotId).filter(Boolean));
-    const identified = (mapping.identity === 'grid' ? mapping.row && mapping.col : mapping.plot_id) ? ids.size : 0;
+    const ids = new Set(identities.plots.map((plot) => plot.plotId).filter(Boolean));
+    const identified = identities.identified ? ids.size : 0;
     return {
       matched: total ? Math.min(identified, total) : identified,
       missing: total ? Math.max(total - identified, 0) : 0,
       unknown: total ? Math.max(identified - total, 0) : 0,
       total: total || identified
     };
-  }, [shapefile, plots, mapping, trial]);
+  }, [shapefile, identities, trial]);
 
   const flightsUrl = `/trials/${trialId}/flights`;
 
@@ -260,7 +255,7 @@ export default function FlightDateSetup() {
       plots: plotCount,
       offset,
       insetCm,
-      mapping: shapefile ? mapping : {},
+      mapping: shapefile ? uploadMapping(mapping, identities) : {},
       ortho: pick(ortho, ['name', 'bytes', 'width', 'height', 'bandCount', 'colourBandCount', 'epsg', 'crs', 'gsdCm']),
       shapefile: shapefile ? pick(shapefile, ['name', 'bytes', 'members', 'featureCount', 'fields', 'epsg', 'crs']) : null
     };
@@ -417,13 +412,16 @@ export default function FlightDateSetup() {
                 {hasGrid ? (
                   <OrthoOverview
                     ortho={ortho}
-                    plots={plots}
+                    plots={identities.plots}
                     offset={offset}
                     onOffsetChange={setOffset}
                     insetCm={insetCm}
                     onInsetChange={setInsetCm}
                     onComboChange={handleComboChange}
                     gridKey={shapefile}
+                    cellLabels={mapping.identity === 'position'}
+                    ambiguous={ambiguous}
+                    ambiguousRequest={ambiguousRequest}
                     busy={orthoBusy}
                     disabled={running}
                   />
@@ -450,6 +448,8 @@ export default function FlightDateSetup() {
                   mapping={mapping}
                   onMappingChange={setMapping}
                   roster={roster}
+                  positions={hasGrid && plots.length ? identities.grid : null}
+                  onShowAmbiguous={() => setAmbiguousRequest((n) => n + 1)}
                   disabled={running || !shapefile}
                 />
 

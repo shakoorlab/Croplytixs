@@ -26,7 +26,7 @@ import QcChip from 'sections/trials/QcChip';
 import PlotView from 'sections/trials/reviewer/PlotView';
 import FieldView from 'sections/trials/reviewer/FieldView';
 import { jumpTo } from 'sections/trials/reviewer/fieldGeometry';
-import { formatNumber } from 'sections/trials/plotEstimate';
+import { formatNumber, repIsAuto, resultMapping } from 'sections/trials/plotEstimate';
 
 // assets
 import CheckOutlined from '@ant-design/icons/CheckOutlined';
@@ -725,7 +725,9 @@ export default function Reviewer() {
                 <QcChip qc={current.qc} edited={current.decision?.edited} audit={current.audit} />
               </Stack>
               <Typography variant="caption" color="text.secondary">
-                G{current.genotype ?? '—'} · rep {current.rep ?? '—'} · r{current.row} c{current.col} · {flight.flightDate} · {flight.model}
+                G{current.genotype ?? '—'} · rep {current.rep ?? '—'}
+                {repIsAuto(resultMapping(flight.results, flight)) && current.rep != null ? ' (auto)' : ''} · r{current.row} c{current.col} ·{' '}
+                {flight.flightDate} · {flight.model}
               </Typography>
               <Typography variant="caption" sx={{ color: current.flag ? 'warning.main' : 'text.secondary' }}>
                 {current.flag ? FLAG_LABELS[current.flag] : current.audit ? 'Audit sample — the model was confident here' : 'Auto-passed'} ·

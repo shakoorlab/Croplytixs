@@ -9,6 +9,8 @@ import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
 import Chip from '@mui/material/Chip';
 import Tooltip from '@mui/material/Tooltip';
+import Alert from '@mui/material/Alert';
+import Button from '@mui/material/Button';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 
@@ -37,9 +39,17 @@ const GRID_TARGETS = [
   { key: 'col', label: 'Column', required: true, help: 'Grid column. Combined with row to form the plot id.' }
 ];
 
+// Rows and columns from where the boxes sit: numbered from this corner.
+const ORIGIN_LABELS = { 'top-left': 'Top left', 'top-right': 'Top right', 'bottom-left': 'Bottom left', 'bottom-right': 'Bottom right' };
+
 const SHARED_TARGETS = [
   { key: 'genotype', label: 'Genotype', required: false, help: 'Optional — falls back to the roster value when absent.' },
-  { key: 'rep', label: 'Rep', required: false, help: 'Optional — falls back to the roster value when absent.' }
+  {
+    key: 'rep',
+    label: 'Rep',
+    required: false,
+    help: 'Optional. Without a rep field, reps are numbered automatically in field order (row, then column).'
+  }
 ];
 
 // ==============================|| FLIGHT SETUP - SHAPEFILE MAPPING ||============================== //
@@ -53,10 +63,19 @@ const SHARED_TARGETS = [
  * belongs to the trial, so a mis-exported shapefile is caught here rather than
  * after 144 numbers have been attached to the wrong genotypes.
  */
-export default function ShapefileMapping({ fields = [], mapping, onMappingChange, roster, disabled = false }) {
+export default function ShapefileMapping({
+  fields = [],
+  mapping,
+  onMappingChange,
+  roster,
+  positions = null,
+  onShowAmbiguous,
+  disabled = false
+}) {
   const set = (key) => (event) => onMappingChange({ ...mapping, [key]: event.target.value });
-  const identity = mapping.identity === 'grid' ? 'grid' : 'single';
-  const targets = [...(identity === 'grid' ? GRID_TARGETS : SINGLE_TARGETS), ...SHARED_TARGETS];
+  const identity = ['grid', 'position'].includes(mapping.identity) ? mapping.identity : 'single';
+  const targets = [...{ grid: GRID_TARGETS, position: [], single: SINGLE_TARGETS }[identity], ...SHARED_TARGETS];
+  const positioned = positions?.ok ? positions.positions.filter(Boolean).length : 0;
 
   const counts = [
     { key: 'matched', label: 'matched', value: roster.matched, color: 'success', icon: <CheckCircleOutlined /> },
@@ -87,10 +106,32 @@ export default function ShapefileMapping({ fields = [], mapping, onMappingChange
         >
           <ToggleButton value="single">Single field</ToggleButton>
           <ToggleButton value="grid">Row + column</ToggleButton>
+          <ToggleButton value="position">From positions</ToggleButton>
         </ToggleButtonGroup>
       </Stack>
 
       <Stack direction="row" sx={{ gap: 1.5, px: 2, py: 2, flexWrap: 'wrap' }}>
+        {identity === 'position' && (
+          <FormField id="shp-origin" label="Origin corner" sx={{ minWidth: 176, flex: '1 1 176px' }}>
+            <Tooltip title="Row 1 and column 1 are the plot nearest this corner. Top is north." placement="top">
+              <TextField
+                id="shp-origin"
+                select
+                size="small"
+                fullWidth
+                value={mapping.origin || 'top-left'}
+                onChange={set('origin')}
+                disabled={disabled}
+              >
+                {Object.entries(ORIGIN_LABELS).map(([value, label]) => (
+                  <MenuItem key={value} value={value}>
+                    {label}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </Tooltip>
+          </FormField>
+        )}
         {targets.map((target) => (
           <FormField
             key={target.key}
@@ -127,6 +168,58 @@ export default function ShapefileMapping({ fields = [], mapping, onMappingChange
           </FormField>
         ))}
       </Stack>
+
+      {/* ---- rows and columns from positions: what was worked out, and what to check ---- */}
+      {identity === 'position' && positions && (
+        <Stack sx={{ gap: 1, px: 2, pb: 2 }}>
+          {positions.ok ? (
+            <>
+              <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                {[
+                  `${positions.rows} rows × ${positions.columns} columns`,
+                  positions.staggered && 'staggered',
+                  positions.method === 'lattice' ? `lattice ${positions.stepM.toFixed(2)} m` : 'gap bands',
+                  `${positioned} plots`
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </Typography>
+              {positions.rowGapM != null && (
+                <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>
+                  Smallest gap between rows {positions.rowGapM.toFixed(2)} m · largest gap inside a row {positions.rowInsideGapM.toFixed(2)}{' '}
+                  m
+                </Typography>
+              )}
+              {positions.warning && (
+                <Alert severity="warning" variant="outlined">
+                  {positions.warning}
+                </Alert>
+              )}
+              {positions.ambiguous.length > 0 && (
+                <Alert
+                  severity="warning"
+                  variant="outlined"
+                  action={
+                    onShowAmbiguous && (
+                      <Button size="small" color="warning" onClick={onShowAmbiguous}>
+                        Show in overview
+                      </Button>
+                    )
+                  }
+                >
+                  {positions.ambiguous.length === 1
+                    ? '1 plot is close to the halfway point between two columns. Check its label.'
+                    : `${positions.ambiguous.length} plots are close to the halfway point between two columns. Check their labels.`}
+                </Alert>
+              )}
+            </>
+          ) : (
+            <Typography variant="body2" color="error.main">
+              {positions.error}
+            </Typography>
+          )}
+        </Stack>
+      )}
 
       <Divider />
 
@@ -178,5 +271,7 @@ ShapefileMapping.propTypes = {
     unknown: PropTypes.number,
     total: PropTypes.number
   }).isRequired,
+  positions: PropTypes.object,
+  onShowAmbiguous: PropTypes.func,
   disabled: PropTypes.bool
 };

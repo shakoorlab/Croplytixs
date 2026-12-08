@@ -2,7 +2,8 @@
 The plot grid: which polygon is which plot, moved to where the user put it.
 
 The upload page records how the shapefile's columns map to plot identity
-(`flight.mapping`: one plot-id column, or a row and a column) and genotype, and
+(`flight.mapping`: one plot-id column, a row and a column, or rows and columns
+the page worked out from where the boxes sit) and genotype, and
 any nudge the user gave the whole grid over the ortho (`flight.offset`). Both
 are applied here, so every later step works with plots already in the
 orthophoto's coordinate system and in their adjusted place.
@@ -109,10 +110,19 @@ def clean_genotype(value: Any) -> str:
 
 def identify(record: dict, mapping: dict, index: int) -> tuple[str, int | None, int | None, str | None, str | None, bool] | None:
     """(plot id, row, col, genotype, rep, blank) for one polygon's attributes, or
-    None when the mapping says rows and columns identify plots and this one has none."""
-    row = _integer(_text(record, mapping.get("row")))
-    col = _integer(_text(record, mapping.get("col")))
-    if mapping.get("identity") == "grid":
+    None when the mapping says rows and columns identify plots and this one has none.
+
+    Identity 'position': the page sends one {row, col} (or null) per polygon, in
+    file order, as `positions`. Rep source 'auto': it sends one rep number (or
+    null) per polygon as `reps`, and a mapped rep column is not read."""
+    if mapping.get("identity") == "position":
+        position = mapping["positions"][index]
+        row = _integer(None if position is None else str(position.get("row")))
+        col = _integer(None if position is None else str(position.get("col")))
+    else:
+        row = _integer(_text(record, mapping.get("row")))
+        col = _integer(_text(record, mapping.get("col")))
+    if mapping.get("identity") in ("grid", "position"):
         if row is None or col is None:
             return None
         plot_id = f"{row}-{col}"
@@ -121,7 +131,57 @@ def identify(record: dict, mapping: dict, index: int) -> tuple[str, int | None, 
     genotype_column = mapping.get("genotype")
     genotype = clean_genotype(record.get(genotype_column)) if genotype_column else None
     blank = genotype == "nan"
-    return plot_id, row, col, genotype, _text(record, mapping.get("rep")), blank
+    if mapping.get("repSource") == "auto":
+        number = mapping["reps"][index]
+        rep = None if number is None else str(_integer(str(number)))
+    else:
+        rep = _text(record, mapping.get("rep"))
+    return plot_id, row, col, genotype, rep, blank
+
+
+def repeated_ids_message(ids: list[str | None]) -> str | None:
+    """The message for plot ids that appear more than once (blanks skipped), or
+    None. The same text as the upload page's (gridPositions.js, repeatedIdsMessage)."""
+    seen: set[str] = set()
+    repeated: list[str] = []
+    for plot_id in ids:
+        if plot_id is None or plot_id == "":
+            continue
+        if plot_id in seen and plot_id not in repeated:
+            repeated.append(plot_id)
+        seen.add(plot_id)
+    if not repeated:
+        return None
+    count = len(repeated)
+    return (
+        f"{count} plot ID{'' if count == 1 else 's'} appear{'s' if count == 1 else ''} more than once "
+        f"(for example {', '.join(repeated[:2])}). Map another field, or use From positions."
+    )
+
+
+_POSITIONS_MISMATCH = "The plot rows and columns sent with this flight do not match the plot grid. Upload the flight again."
+
+
+def _check_sent_lists(mapping: dict, polygons: int) -> None:
+    """The per-polygon lists the page sends (positions, reps) must match the file."""
+    if mapping.get("identity") == "position":
+        positions = mapping.get("positions")
+        if not isinstance(positions, list) or len(positions) != polygons:
+            raise GridError(_POSITIONS_MISMATCH)
+        pairs = []
+        for position in positions:
+            if position is None:
+                continue
+            if not isinstance(position, dict) or _integer(str(position.get("row"))) is None or _integer(str(position.get("col"))) is None:
+                raise GridError(_POSITIONS_MISMATCH)
+            pairs.append(f"{_integer(str(position['row']))}-{_integer(str(position['col']))}")
+        message = repeated_ids_message(pairs)
+        if message:
+            raise GridError(message)
+    if mapping.get("repSource") == "auto":
+        reps = mapping.get("reps")
+        if not isinstance(reps, list) or len(reps) != polygons:
+            raise GridError("The rep numbers sent with this flight do not match the plot grid. Upload the flight again.")
 
 
 def nudge(geometry, offset: dict | None, centre: tuple[float, float]):
@@ -164,8 +224,9 @@ def read_plots(shapefile_path, crs, *, mapping: dict | None = None, offset: dict
     if len(gdf) == 0:
         raise GridError("The plot grid has no polygons.")
     columns = [c for c in gdf.columns if c != "geometry"]
-    if not mapping or not any(mapping.get(key) for key in ("plot_id", "row", "col")):
+    if not mapping or (mapping.get("identity") != "position" and not any(mapping.get(key) for key in ("plot_id", "row", "col"))):
         mapping = guess_mapping(columns)
+    _check_sent_lists(mapping, len(gdf))
     try:
         gdf = gdf.to_crs(crs)
     except Exception as exc:
@@ -184,4 +245,7 @@ def read_plots(shapefile_path, crs, *, mapping: dict | None = None, offset: dict
         plots.append(Plot(r.geometry, plot_id, row, col, genotype, rep, blank))
     if not plots:
         raise GridError("No polygon in the plot grid has a usable plot identity. Check the column mapping.")
+    message = repeated_ids_message([plot.plot_id for plot in plots])
+    if message:
+        raise GridError(message)
     return Grid(plots, left_out, tuple(float(v) for v in gdf.total_bounds), mapping)
