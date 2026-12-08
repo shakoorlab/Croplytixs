@@ -3,7 +3,8 @@ Object storage — where the *bytes* live.
 
 The API code never touches Google Cloud Storage directly; it talks to an
 `ObjectStore` with a handful of verbs: put, open, exists, stat, delete, and
-start_upload, plus signed_url for reading. Two implementations:
+start_upload, plus signed_url for reading, and list_keys and
+delete_flight_folder to remove a deleted flight's files. Two implementations:
 
   * GcsObjectStore   — the real thing. Used on Cloud Run.
   * LocalObjectStore — a folder on disk. Used in tests and for running the API
@@ -76,6 +77,30 @@ class ObjectInfo:
     md5: str | None  # hex digest, as `md5sum` prints it
 
 
+class UnsafeDelete(ValueError):
+    """A folder delete that would reach past one flight's own folder."""
+
+
+def _segment(part: str) -> bool:
+    return bool(part) and part not in (".", "..") and "/" not in part and "\\" not in part
+
+
+def check_flight_prefix(prefix: str, flight: dict) -> None:
+    """Refuse a folder delete that is not exactly this flight's own folder:
+    accounts/{accountId}/trials/{trialId}/flights/{id}/, or for a flight from
+    before accounts, trials/{trialId}/flights/{id}/. The account, trial and
+    flight id must be the flight's own, and the prefix must end in "/", so
+    flight "abc" never reaches flight "abc2". Raises UnsafeDelete; deletes nothing."""
+    flight_id, trial_id, account_id = flight.get("id") or "", flight.get("trialId") or "", flight.get("accountId") or ""
+    if not (_segment(flight_id) and _segment(trial_id)):
+        raise UnsafeDelete(f"Refused to delete {prefix!r}: the flight has no usable id or trial.")
+    allowed = [f"trials/{trial_id}/flights/{flight_id}/"]
+    if _segment(account_id):
+        allowed.append(f"accounts/{account_id}/trials/{trial_id}/flights/{flight_id}/")
+    if prefix not in allowed:
+        raise UnsafeDelete(f"Refused to delete {prefix!r}: it is not the folder of flight {flight_id!r}.")
+
+
 class ObjectStore(Protocol):
     def put(self, key: str, fileobj: BinaryIO, content_type: str | None = None) -> int:
         """Stream `fileobj` into the store under `key`. Returns bytes written."""
@@ -90,6 +115,14 @@ class ObjectStore(Protocol):
 
     def delete(self, key: str) -> None:
         """Remove the object. Missing is fine."""
+
+    def list_keys(self, prefix: str) -> list[str]:
+        """The keys of every object whose key starts with `prefix`."""
+
+    def delete_flight_folder(self, prefix: str, flight: dict) -> int:
+        """Remove every object in one flight's folder (check_flight_prefix first;
+        UnsafeDelete and nothing removed if it fails). Returns how many. An
+        empty or missing folder is fine."""
 
     def start_upload(self, key: str, size: int, content_type: str | None = None, origin: str | None = None) -> str:
         """Open a resumable upload session for exactly `size` bytes at `key`; returns its URL."""
@@ -171,6 +204,29 @@ class LocalObjectStore:
 
     def delete(self, key: str) -> None:
         self._path(key).unlink(missing_ok=True)
+
+    def list_keys(self, prefix: str) -> list[str]:
+        root = self.root.resolve()
+        start = self._path(prefix.rstrip("/")) if prefix.strip("/") else root
+        if start.is_file():
+            start = start.parent
+        if not start.is_dir():
+            return []
+        keys = [p.relative_to(root).as_posix() for p in start.rglob("*") if p.is_file()]
+        return sorted(k for k in keys if k.startswith(prefix) and not k.startswith(".sessions/"))
+
+    def delete_flight_folder(self, prefix: str, flight: dict) -> int:
+        check_flight_prefix(prefix, flight)
+        keys = self.list_keys(prefix)
+        for key in keys:
+            self.delete(key)
+        folder = self._path(prefix.rstrip("/"))
+        if folder.is_dir():
+            # the folders left empty, deepest first, then the flight's own
+            for path in sorted((p for p in folder.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True):
+                path.rmdir()
+            folder.rmdir()
+        return len(keys)
 
     def describe(self) -> str:
         return f"local:{self.root}"
@@ -333,6 +389,17 @@ class GcsObjectStore:
             self._bucket.blob(key).delete()
         except NotFound:
             pass
+
+    def list_keys(self, prefix: str) -> list[str]:
+        return [blob.name for blob in self._client.list_blobs(self._bucket, prefix=prefix)]
+
+    def delete_flight_folder(self, prefix: str, flight: dict) -> int:
+        check_flight_prefix(prefix, flight)
+        keys = self.list_keys(prefix)
+        # The library sends up to 100 deletes per batch request; a missing object is fine.
+        for start in range(0, len(keys), 100):
+            self._bucket.delete_blobs(keys[start : start + 100], on_error=lambda blob: None)
+        return len(keys)
 
     def start_upload(self, key: str, size: int, content_type: str | None = None, origin: str | None = None) -> str:
         # `size` goes out as X-Upload-Content-Length: Cloud Storage refuses to

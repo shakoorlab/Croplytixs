@@ -28,6 +28,7 @@ import QcChip from 'sections/trials/QcChip';
 import FlightSummary from 'sections/trials/FlightSummary';
 import FlightProgress from 'sections/trials/FlightProgress';
 import FlightProcessing, { FieldOverlay } from 'sections/trials/FlightProcessing';
+import FlightDeleteAction from 'sections/trials/FlightDeleteAction';
 import { NESTED_PANEL_FRAMED } from 'sections/trials/surfaces';
 import { useFlight, useFlightResults, useTrial } from 'api/trials';
 import { sourceLabel } from 'sections/trials/RunsTable';
@@ -192,6 +193,14 @@ export default function FlightDetail() {
                 >
                   {flight.flagged ? `Review ${flight.flagged} flagged` : 'Open in Review'}
                 </Button>
+              )}
+              {/* an unfinished upload has its own Cancel upload, on the page */}
+              {flight && flight.status !== 'awaiting_upload' && (
+                <FlightDeleteAction
+                  flight={flight}
+                  variant="button"
+                  onDeleted={() => navigate(`/trials/${trialId}/flights`, { replace: true })}
+                />
               )}
             </Stack>
           }

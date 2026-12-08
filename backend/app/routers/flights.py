@@ -74,7 +74,7 @@ from ..schemas import (
     UploadTarget,
 )
 from ..settings import settings
-from ..storage import ObjectStore, SigningUnavailable
+from ..storage import ObjectStore, SigningUnavailable, UnsafeDelete
 
 log = logging.getLogger("croplytix.flights")
 
@@ -123,6 +123,46 @@ def _settled(flight: dict) -> dict:
         processing = {**processing, "state": "failed", "error": STALLED_PROCESSING, "stage": None}
         flight = {**flight, "processing": processing, "status": "failed", "error": STALLED_PROCESSING}
     return flight
+
+
+_WORKING = ("queued", "running")
+
+
+def is_busy(flight: dict) -> bool:
+    """A job may still write to the flight: deleting it now would leave files or
+    records behind. Read through _settled, so a run overdue past its job's
+    timeout no longer counts."""
+    flight = _settled(flight)
+    return (
+        flight.get("status") in _WORKING
+        or (flight.get("ingest") or {}).get("state") in _WORKING
+        or (flight.get("processing") or {}).get("state") in _WORKING
+    )
+
+
+def flight_folder(flight: dict) -> str:
+    """The bucket folder that holds all of a flight's files, results included.
+    Flights from before accounts have no storagePrefix (see ingest.py)."""
+    base = flight.get("storagePrefix") or f"trials/{flight['trialId']}/flights/{flight['id']}"
+    return f"{base}/"
+
+
+def delete_flight_data(flight: dict, repo: Repo, store: ObjectStore) -> int:
+    """Delete a flight and everything that belongs to it, in this order: the
+    bucket folder (guarded: check_flight_prefix), its review decisions, its
+    brush corrections, its result records, then the flight record. Each step is
+    fine with nothing left to delete, so a call that stopped halfway can be made
+    again. The flight record goes last, so a retry can still find the flight.
+    Returns the number of objects removed."""
+    removed = store.delete_flight_folder(flight_folder(flight), flight)
+    repo.delete_decisions(flight["id"])
+    repo.delete_corrections(flight["id"])
+    repo.delete_results(flight["id"])
+    repo.delete_flight(flight["id"])
+    return removed
+
+
+BUSY_FLIGHT = "This flight is still being processed. Wait until it finishes, then delete it."
 
 
 def _require_trial(account: str, trial_id: str, repo: Repo) -> dict:
@@ -339,21 +379,32 @@ def complete_upload(
 
 
 @router.delete("/{flight_id}", status_code=204)
-def cancel_upload(
+def delete_flight(
     trial_id: str,
     flight_id: str,
+    user: User = Depends(current_user),
     account: str = Depends(current_account),
     repo: Repo = Depends(get_repo),
     store: ObjectStore = Depends(get_store),
 ):
-    """Abandons a flight whose upload hasn't finished: removes any files that
-    did arrive, then the record. Uploaded flights can't be deleted yet."""
+    """Deletes a flight. One whose upload hasn't finished is abandoned as
+    before: any files that did arrive, then the record. Any other flight is
+    deleted with everything that belongs to it (delete_flight_data), unless a
+    job is still working on it (409)."""
     flight = _require_flight(account, trial_id, flight_id, repo)
-    if flight["status"] != "awaiting_upload":
-        raise HTTPException(409, "Only an upload that hasn't finished can be cancelled. Deleting flights isn't available yet.")
-    for f in flight.get("files", []):
-        store.delete(f["key"])
-    repo.delete_flight(flight_id)
+    if flight["status"] == "awaiting_upload":
+        for f in flight.get("files", []):
+            store.delete(f["key"])
+        repo.delete_flight(flight_id)
+        return Response(status_code=204)
+    if is_busy(flight):
+        raise HTTPException(409, BUSY_FLIGHT)
+    try:
+        removed = delete_flight_data(flight, repo, store)
+    except UnsafeDelete as exc:  # the guard runs first: nothing was removed
+        log.error("flight delete refused: account=%s trial=%s flight=%s: %s", account, trial_id, flight_id, exc)
+        raise HTTPException(500, "This flight's files are not in its own folder, so nothing was deleted.") from exc
+    log.info("flight deleted: account=%s trial=%s flight=%s objects=%d by=%s", account, trial_id, flight_id, removed, user.email or user.uid)
     return Response(status_code=204)
 
 

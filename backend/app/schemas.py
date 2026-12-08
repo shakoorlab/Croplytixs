@@ -27,6 +27,18 @@ class TrialCreate(BaseModel):
     rosterFile: str | None = None
 
 
+class TrialUpdate(BaseModel):
+    """PATCH /trials/{id}: the fields to change, with the limits of TrialCreate.
+    The id never changes; any other field is refused (422)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    crop: str | None = Field(default=None, min_length=1, max_length=60)
+    site: str | None = Field(default=None, min_length=1, max_length=120)
+    season: str | None = Field(default=None, min_length=1, max_length=20)
+
+
 class Trial(BaseModel):
     """What the lobby table renders. The last six fields are *derived* from the
     trial's flights on every read, never stored — so they cannot drift.

@@ -69,6 +69,11 @@ class Repo(Protocol):
     def get_trial(self, account_id: str, trial_id: str) -> Doc | None: ...
     def list_trials(self, account_id: str) -> list[Doc]: ...
     def trial_exists(self, account_id: str, trial_id: str) -> bool: ...
+    def update_trial(self, account_id: str, trial_id: str, fields: Doc) -> None:
+        """Replace the given top-level fields of this account's trial."""
+
+    def delete_trial(self, account_id: str, trial_id: str) -> None:
+        """Remove this account's trial record. Missing is fine. Its flights are deleted first, by the caller."""
 
     # flights — a flight doc carries `id`, `accountId`, `trialId`, `trialKey`
     def create_flight(self, doc: Doc) -> Doc: ...
@@ -98,16 +103,21 @@ class Repo(Protocol):
     def list_results(self, flight_id: str) -> list[Doc]:
         """Newest version first."""
 
+    def delete_results(self, flight_id: str) -> None:
+        """Remove every result record of the flight (only when the flight is deleted)."""
+
     # review decisions — one per plot of a flight (app/review.py), reached only
     # through the flight, like results.
     def get_decision(self, decision_id: str) -> Doc | None: ...
     def put_decision(self, doc: Doc) -> Doc: ...
     def list_decisions(self, flight_id: str) -> list[Doc]: ...
+    def delete_decisions(self, flight_id: str) -> None: ...
 
     # brush corrections — one per plot of a flight (app/corrections.py), the same way
     def get_correction(self, correction_id: str) -> Doc | None: ...
     def put_correction(self, doc: Doc) -> Doc: ...
     def list_corrections(self, flight_id: str) -> list[Doc]: ...
+    def delete_corrections(self, flight_id: str) -> None: ...
 
     def describe(self) -> str: ...
 
@@ -137,6 +147,12 @@ class MemoryRepo:
 
     def trial_exists(self, account_id: str, trial_id: str) -> bool:
         return trial_key(account_id, trial_id) in self._trials
+
+    def update_trial(self, account_id: str, trial_id: str, fields: Doc) -> None:
+        self._trials[trial_key(account_id, trial_id)].update(fields)
+
+    def delete_trial(self, account_id: str, trial_id: str) -> None:
+        self._trials.pop(trial_key(account_id, trial_id), None)
 
     def create_flight(self, doc: Doc) -> Doc:
         self._flights[doc["id"]] = dict(doc)
@@ -180,6 +196,9 @@ class MemoryRepo:
         rows = [dict(d) for d in self._results.values() if d.get("flightId") == flight_id]
         return sorted(rows, key=lambda d: d.get("version", 0), reverse=True)
 
+    def delete_results(self, flight_id: str) -> None:
+        self._results = {k: d for k, d in self._results.items() if d.get("flightId") != flight_id}
+
     def get_decision(self, decision_id: str) -> Doc | None:
         doc = self._decisions.get(decision_id)
         return dict(doc) if doc else None
@@ -191,6 +210,9 @@ class MemoryRepo:
     def list_decisions(self, flight_id: str) -> list[Doc]:
         return [dict(d) for d in self._decisions.values() if d.get("flightId") == flight_id]
 
+    def delete_decisions(self, flight_id: str) -> None:
+        self._decisions = {k: d for k, d in self._decisions.items() if d.get("flightId") != flight_id}
+
     def get_correction(self, correction_id: str) -> Doc | None:
         doc = self._corrections.get(correction_id)
         return copy.deepcopy(doc) if doc else None
@@ -201,6 +223,9 @@ class MemoryRepo:
 
     def list_corrections(self, flight_id: str) -> list[Doc]:
         return [copy.deepcopy(d) for d in self._corrections.values() if d.get("flightId") == flight_id]
+
+    def delete_corrections(self, flight_id: str) -> None:
+        self._corrections = {k: d for k, d in self._corrections.items() if d.get("flightId") != flight_id}
 
     def describe(self) -> str:
         return "memory"
@@ -228,6 +253,17 @@ class FirestoreRepo:
 
         return self._db.collection(collection).where(filter=FieldFilter(field, "==", value))
 
+    def _delete_where(self, collection: str, field: str, value: str) -> None:
+        """Delete every document matching one equality filter, in batches (Firestore allows 500 writes per batch)."""
+        while True:
+            snaps = list(self._where(collection, field, value).limit(400).stream())
+            if not snaps:
+                return
+            batch = self._db.batch()
+            for snap in snaps:
+                batch.delete(snap.reference)
+            batch.commit()
+
     # -- trials ---------------------------------------------------------------
     def create_trial(self, doc: Doc) -> Doc:
         # `.document(id).set(doc)` chooses the id ourselves (account + slug).
@@ -245,6 +281,12 @@ class FirestoreRepo:
 
     def trial_exists(self, account_id: str, trial_id: str) -> bool:
         return self._db.collection(self.TRIALS).document(trial_key(account_id, trial_id)).get().exists
+
+    def update_trial(self, account_id: str, trial_id: str, fields: Doc) -> None:
+        self._db.collection(self.TRIALS).document(trial_key(account_id, trial_id)).update(fields)
+
+    def delete_trial(self, account_id: str, trial_id: str) -> None:
+        self._db.collection(self.TRIALS).document(trial_key(account_id, trial_id)).delete()
 
     # -- flights --------------------------------------------------------------
     def create_flight(self, doc: Doc) -> Doc:
@@ -302,6 +344,9 @@ class FirestoreRepo:
         rows = [s.to_dict() for s in self._where(self.RESULTS, "flightId", flight_id).stream()]
         return sorted(rows, key=lambda d: d.get("version", 0), reverse=True)
 
+    def delete_results(self, flight_id: str) -> None:
+        self._delete_where(self.RESULTS, "flightId", flight_id)
+
     # -- review decisions ----------------------------------------------------------
     def get_decision(self, decision_id: str) -> Doc | None:
         snap = self._db.collection(self.DECISIONS).document(decision_id).get()
@@ -314,6 +359,9 @@ class FirestoreRepo:
     def list_decisions(self, flight_id: str) -> list[Doc]:
         return [s.to_dict() for s in self._where(self.DECISIONS, "flightId", flight_id).stream()]
 
+    def delete_decisions(self, flight_id: str) -> None:
+        self._delete_where(self.DECISIONS, "flightId", flight_id)
+
     # -- brush corrections ---------------------------------------------------------
     def get_correction(self, correction_id: str) -> Doc | None:
         snap = self._db.collection(self.CORRECTIONS).document(correction_id).get()
@@ -325,6 +373,9 @@ class FirestoreRepo:
 
     def list_corrections(self, flight_id: str) -> list[Doc]:
         return [s.to_dict() for s in self._where(self.CORRECTIONS, "flightId", flight_id).stream()]
+
+    def delete_corrections(self, flight_id: str) -> None:
+        self._delete_where(self.CORRECTIONS, "flightId", flight_id)
 
     def describe(self) -> str:
         return f"firestore:{self._database}"

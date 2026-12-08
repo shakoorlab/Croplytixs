@@ -23,6 +23,7 @@ import TableRow from '@mui/material/TableRow';
 import MainCard from 'components/MainCard';
 import PageHeader from 'components/PageHeader';
 import NewTrialDialog from 'sections/trials/NewTrialDialog';
+import TrialActions from 'sections/trials/TrialActions';
 import { createTrial, trialPlots, useTrials } from 'api/trials';
 import formatRelative from 'utils/formatRelative';
 
@@ -140,12 +141,13 @@ export default function TrialsLobby() {
                   <TableCell align="center">Processed</TableCell>
                   <TableCell align="center">Needs review</TableCell>
                   <TableCell align="center">Last activity</TableCell>
+                  <TableCell align="right" aria-label="Actions" />
                 </TableRow>
               </TableHead>
               <TableBody>
                 {!isLoading && !error && rows.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={8}>
+                    <TableCell colSpan={9}>
                       <Stack sx={{ alignItems: 'center', gap: 1, py: 6 }}>
                         <Typography variant="subtitle1">No trials yet</Typography>
                         <Typography variant="body2" color="text.secondary">
@@ -193,6 +195,9 @@ export default function TrialsLobby() {
                       <Typography variant="caption" color="text.secondary">
                         {formatRelative(trial.lastActivity)}
                       </Typography>
+                    </TableCell>
+                    <TableCell align="right" onClick={(event) => event.stopPropagation()}>
+                      <TrialActions trial={trial} trials={rows} />
                     </TableCell>
                   </TableRow>
                 ))}

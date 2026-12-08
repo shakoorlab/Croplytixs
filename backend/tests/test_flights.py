@@ -176,9 +176,10 @@ def test_cancel_removes_what_arrived_and_the_record(client, trial, store):
     assert client.get(flights_url(trial, fid)).status_code == 404
 
 
-def test_an_uploaded_flight_cannot_be_cancelled(client, trial):
+def test_an_uploaded_flight_whose_map_copies_are_queued_cannot_be_deleted(client, trial):
     flight = upload_flight(client, trial)
-    assert client.delete(flights_url(trial, flight["id"])).status_code == 409
+    r = client.delete(flights_url(trial, flight["id"]))
+    assert r.status_code == 409 and "still being processed" in r.json()["detail"]
 
 
 # ---------------------------------------------------------------------------
