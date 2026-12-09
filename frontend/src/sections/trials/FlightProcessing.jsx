@@ -402,6 +402,15 @@ function FieldFrame({
     if (target) zoom.setView(plotView(target.bounds, nw, nh));
   }
 
+  // Turning "Zoom to plot" off shows the whole field again. The last value is
+  // kept in state and changed only when it differs, so the fit runs once per
+  // switch-off and the next render stops: no loop.
+  const [wasFollowing, setWasFollowing] = useState(followFocus);
+  if (followFocus !== wasFollowing) {
+    setWasFollowing(followFocus);
+    if (zoomable && wasFollowing && !followFocus) zoom.fit(); // does nothing before the image loads
+  }
+
   const setFrame = useCallback(
     (node) => {
       setElement(node);

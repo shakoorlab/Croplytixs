@@ -35,7 +35,7 @@ const MainRoutes = {
     {
       // Field Trials is the app's landing page. A redirect rather than rendering the
       // lobby at '/' keeps one canonical URL, so the drawer's active-item highlight
-      // and the 'Croplytix' breadcrumb both resolve to the same route.
+      // and the 'PlotLytix' breadcrumb both resolve to the same route.
       index: true,
       element: <Navigate to="/trials" replace />
     },

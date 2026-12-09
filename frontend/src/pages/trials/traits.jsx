@@ -86,7 +86,7 @@ export default function TrialTraits() {
   }, [flights]);
 
   const crumbs = [
-    { label: 'Croplytix', to: '/' },
+    { label: 'PlotLytix', to: '/' },
     { label: 'Field Trials', to: '/trials' }
   ];
 

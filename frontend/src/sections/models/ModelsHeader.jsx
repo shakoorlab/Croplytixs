@@ -40,7 +40,7 @@ export default function ModelsHeader({ title = 'Models', subtitle, crumbs = [], 
   return (
     <Stack sx={{ gap: 2 }}>
       <PageHeader
-        crumbs={[{ label: 'Croplytix', to: '/' }, { label: 'Models', to: '/models' }, ...crumbs]}
+        crumbs={[{ label: 'PlotLytix', to: '/' }, { label: 'Models', to: '/models' }, ...crumbs]}
         title={title}
         subtitle={subtitle}
         actions={

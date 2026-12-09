@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { mutate } from 'swr';
 
 // material-ui
 import Box from '@mui/material/Box';
@@ -15,18 +16,19 @@ import MainCard from 'components/MainCard';
 import PageHeader from 'components/PageHeader';
 import TrialTabs from 'sections/trials/TrialTabs';
 import { NESTED_PANEL } from 'sections/trials/surfaces';
-import { useTrial } from 'api/trials';
+import { putRoster, trialKey, trialsKey, useRoster, useTrial } from 'api/trials';
 import { startFlightUpload } from 'api/uploads';
 import FileDropCard from 'sections/trials/flight-setup/FileDropCard';
 import OrthoOverview from 'sections/trials/flight-setup/OrthoOverview';
 import ShapefileMapping from 'sections/trials/flight-setup/ShapefileMapping';
 import FlightDetailsPanel from 'sections/trials/flight-setup/FlightDetailsPanel';
-import { formatBytes, inspectShapefileSelection } from 'sections/trials/flight-setup/utils';
+import { formatBytes, inspectShapefileSelection, readFieldMapFile, rosterBody } from 'sections/trials/flight-setup/utils';
 import { ALTITUDES } from 'sections/trials/flight-setup/constants';
 import { readOrtho, releaseOrtho } from 'sections/trials/flight-setup/geo/readOrtho';
 import { readShapefile } from 'sections/trials/flight-setup/geo/readShapefile';
 import { gridCoverage, toOverviewPlots } from 'sections/trials/flight-setup/geo/toOverviewPlots';
 import { EMPTY_MAPPING, guessMapping, identifyPlots, uploadMapping } from 'sections/trials/flight-setup/plotIdentity';
+import { compareFieldMap } from 'sections/trials/flight-setup/fieldMap';
 
 // assets
 import PictureOutlined from '@ant-design/icons/PictureOutlined';
@@ -39,6 +41,10 @@ export default function FlightDateSetup() {
   const { trialId } = useParams();
   const navigate = useNavigate();
   const { data: trial } = useTrial(trialId);
+  // The trial's field map, if it has one: each upload's plots are checked against it.
+  const { data: storedRoster, error: rosterLoadError, mutate: mutateRoster } = useRoster(trialId);
+  const [fieldMapBusy, setFieldMapBusy] = useState(false);
+  const [fieldMapError, setFieldMapError] = useState(null);
 
   // --- staged inputs · nothing is staged on arrival -------------------------
   const [ortho, setOrtho] = useState(null);
@@ -234,6 +240,34 @@ export default function FlightDateSetup() {
     };
   }, [shapefile, identities, trial]);
 
+  /**
+   * With a field map, the real check: plot by plot, joined on row and column or
+   * on plot ID. It only informs: the blockers and the upload do not read it.
+   */
+  const fieldCheck = useMemo(() => {
+    if (!storedRoster || !identities.plots.length) return null;
+    return compareFieldMap(identities.plots, storedRoster, {
+      plotIdMapped: mapping.identity === 'single' && Boolean(mapping.plot_id),
+      genotypeMapped: Boolean(mapping.genotype)
+    });
+  }, [storedRoster, identities, mapping]);
+
+  // "Add field map" on the strip: parse the file, store it on the trial, read it back.
+  const handleAddFieldMap = async (file) => {
+    setFieldMapBusy(true);
+    setFieldMapError(null);
+    try {
+      const parsed = await readFieldMapFile(file);
+      await putRoster(trialId, rosterBody(parsed));
+      await mutateRoster();
+      Promise.all([mutate(trialKey(trialId)), mutate(trialsKey())]).catch(() => {});
+    } catch (error) {
+      setFieldMapError(error.message);
+    } finally {
+      setFieldMapBusy(false);
+    }
+  };
+
   const flightsUrl = `/trials/${trialId}/flights`;
 
   /**
@@ -307,7 +341,7 @@ export default function FlightDateSetup() {
       <Grid size={12}>
         <PageHeader
           crumbs={[
-            { label: 'Croplytix', to: '/' },
+            { label: 'PlotLytix', to: '/' },
             { label: 'Field Trials', to: '/trials' },
             { label: trial?.name || trialId, to: flightsUrl },
             { label: 'Upload Imagery' }
@@ -448,6 +482,12 @@ export default function FlightDateSetup() {
                   mapping={mapping}
                   onMappingChange={setMapping}
                   roster={roster}
+                  fieldMap={storedRoster ? { fileName: storedRoster.fileName, count: storedRoster.entries.length } : null}
+                  fieldCheck={fieldCheck}
+                  fieldMapError={fieldMapError || (rosterLoadError ? `Could not load the field map: ${rosterLoadError.message}` : null)}
+                  fieldMapBusy={fieldMapBusy}
+                  onAddFieldMap={handleAddFieldMap}
+                  uploading={running}
                   positions={hasGrid && plots.length ? identities.grid : null}
                   onShowAmbiguous={() => setAmbiguousRequest((n) => n + 1)}
                   disabled={running || !shapefile}

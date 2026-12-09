@@ -1,3 +1,5 @@
+import { parseFieldMap } from './fieldMap.js';
+
 // ==============================|| FLIGHT SETUP - HELPERS ||============================== //
 
 export function formatBytes(bytes) {
@@ -94,4 +96,24 @@ export function offsetTransform({ dxCm, dyCm, rotDeg }, cmPerPx, cx, cy) {
   const dx = (dxCm / cmPerPx).toFixed(2);
   const dy = (dyCm / cmPerPx).toFixed(2);
   return `translate(${dx} ${dy}) rotate(${rotDeg} ${cx} ${cy})`;
+}
+
+export const FIELD_MAP_ACCEPT = '.csv,.tsv,.txt';
+const FIELD_MAP_MAX_BYTES = 5 * 1024 * 1024;
+
+/**
+ * A field map file read and parsed (fieldMap.js): { fileName, format, key,
+ * entries, skippedBlank }. Throws an Error with a plain message for a file of
+ * the wrong type, over 5 MB, or that parseFieldMap refuses.
+ */
+export async function readFieldMapFile(file) {
+  if (!/\.(csv|tsv|txt)$/i.test(file.name)) throw new Error('A field map must be a .csv, .tsv or .txt file.');
+  if (file.size > FIELD_MAP_MAX_BYTES) throw new Error(`This file is ${formatBytes(file.size)}. A field map can be at most 5 MB.`);
+  const text = await file.text();
+  return { fileName: file.name, ...parseFieldMap(text, file.name) };
+}
+
+/** What the API stores: the parsed field map without the count of skipped rows. */
+export function rosterBody({ fileName, format, key, entries }) {
+  return { fileName, format, key, entries };
 }

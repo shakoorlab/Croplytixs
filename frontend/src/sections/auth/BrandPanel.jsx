@@ -36,7 +36,7 @@ export default function BrandPanel() {
   return (
     <Box
       component="aside"
-      aria-label="About Croplytix"
+      aria-label="About PlotLytix"
       sx={{
         position: 'relative',
         overflow: 'hidden',
@@ -85,7 +85,7 @@ export default function BrandPanel() {
           ))}
         </Stack>
         <Typography variant="caption" sx={{ color: 'text.disabled', mt: { md: 3, lg: 5 } }}>
-          &copy; {new Date().getFullYear()} Croplytix
+          &copy; {new Date().getFullYear()} PlotLytix
         </Typography>
       </Stack>
     </Box>

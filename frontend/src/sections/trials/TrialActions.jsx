@@ -10,7 +10,7 @@ import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
 
 // project imports
-import { deleteTrial, trialKey, trialsKey, updateTrial } from 'api/trials';
+import { deleteRoster, deleteTrial, putRoster, rosterKey, trialKey, trialsKey, updateTrial, useRoster } from 'api/trials';
 import NewTrialDialog from './NewTrialDialog';
 import DeleteDialog from './DeleteDialog';
 import { trialDeleteText } from './deleteRules';
@@ -33,6 +33,8 @@ export default function TrialActions({ trial, trials = [], onDeleted }) {
   const [dialog, setDialog] = useState(null); // 'edit' | 'delete' | null
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  // the stored field map, read only while the edit dialog is open
+  const { data: roster, error: rosterError, isLoading: rosterLoading } = useRoster(dialog === 'edit' ? trial.id : null);
 
   const open = (which) => {
     setAnchor(null);
@@ -41,13 +43,17 @@ export default function TrialActions({ trial, trials = [], onDeleted }) {
   };
   const close = () => setDialog(null);
 
-  const refresh = () => Promise.all([mutate(trialsKey()), mutate(trialKey(trial.id))]).catch(() => {});
+  const refresh = () => Promise.all([mutate(trialsKey()), mutate(trialKey(trial.id)), mutate(rosterKey(trial.id))]).catch(() => {});
 
-  const handleSave = async (form) => {
+  // The details first (PATCH takes only them), then the field map: a new one
+  // replaces the stored one, 'remove' deletes it, null leaves it.
+  const handleSave = async (form, change) => {
     setBusy(true);
     setError(null);
     try {
       await updateTrial(trial.id, form);
+      if (change === 'remove') await deleteRoster(trial.id);
+      else if (change) await putRoster(trial.id, change);
       await refresh();
       close();
     } catch (err) {
@@ -105,6 +111,9 @@ export default function TrialActions({ trial, trials = [], onDeleted }) {
         trials={trials}
         busy={busy}
         error={dialog === 'edit' ? error : null}
+        roster={roster || null}
+        rosterLoading={rosterLoading}
+        rosterError={rosterError?.message || null}
         onClose={close}
         onCreate={handleSave}
       />

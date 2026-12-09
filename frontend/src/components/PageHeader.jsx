@@ -19,7 +19,7 @@ import RightOutlined from '@ant-design/icons/RightOutlined';
  *
  * Deliberately not `components/@extended/Breadcrumbs` — that one derives the
  * trail from `menu-items`, which can only describe static routes. A trail like
- * `Croplytix / Field Trials / Guadeloupe Yam Panel 2026 / Upload imagery` has a segment
+ * `PlotLytix / Field Trials / Guadeloupe Yam Panel 2026 / Upload imagery` has a segment
  * that only the page knows, so the page passes it in.
  */
 export default function PageHeader({

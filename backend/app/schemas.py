@@ -39,6 +39,30 @@ class TrialUpdate(BaseModel):
     season: str | None = Field(default=None, min_length=1, max_length=20)
 
 
+class RosterEntry(BaseModel):
+    """One plot of a field map: its plot ID, or its row and column, and its genotype."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    plotId: str | None = Field(default=None, max_length=100)
+    row: int | None = Field(default=None, ge=1)
+    col: int | None = Field(default=None, ge=1)
+    genotype: str = Field(min_length=1, max_length=100)
+    rep: str | None = Field(default=None, max_length=20)
+
+
+class RosterIn(BaseModel):
+    """PUT /trials/{id}/roster: the field map as the browser parsed it
+    (frontend fieldMap.js). The API stores it and does not read the file."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    fileName: str = Field(min_length=1, max_length=255)
+    format: Literal["table", "matrix"]
+    key: Literal["plot", "position"]
+    entries: list[RosterEntry] = Field(min_length=1, max_length=10_000)
+
+
 class Trial(BaseModel):
     """What the lobby table renders. The last six fields are *derived* from the
     trial's flights on every read, never stored — so they cannot drift.

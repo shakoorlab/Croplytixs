@@ -1,5 +1,5 @@
 import PropTypes from 'prop-types';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 // material-ui
 import Box from '@mui/material/Box';
@@ -16,11 +16,17 @@ import TextField from '@mui/material/TextField';
 import Autocomplete from '@mui/material/Autocomplete';
 import Chip from '@mui/material/Chip';
 import Alert from '@mui/material/Alert';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableHead from '@mui/material/TableHead';
+import TableRow from '@mui/material/TableRow';
 
 // project imports
 import FormField from 'components/FormField';
 import FileDropCard from 'sections/trials/flight-setup/FileDropCard';
-import { formatBytes } from 'sections/trials/flight-setup/utils';
+import { sortEntries } from 'sections/trials/flight-setup/fieldMap';
+import { FIELD_MAP_ACCEPT, readFieldMapFile, rosterBody } from 'sections/trials/flight-setup/utils';
 
 // assets
 import CloseOutlined from '@ant-design/icons/CloseOutlined';
@@ -31,35 +37,101 @@ const CURRENT_SEASON = String(new Date().getFullYear());
 
 const EMPTY = { name: '', crop: '', site: '', season: CURRENT_SEASON };
 
-/** Rough client-side row count so the user sees the roster landed. The real parse is server-side. */
-function countRosterRows(text) {
-  const lines = text.split(/\r?\n/).filter((line) => line.trim().length > 0);
-  if (!lines.length) return 0;
-  // assume a header row when the first line has no digits in its first cell
-  const firstCell = lines[0].split(/[,;\t]/)[0] || '';
-  const hasHeader = !/\d/.test(firstCell);
-  return Math.max(lines.length - (hasHeader ? 1 : 0), 0);
+/** "Godet25.csv · matrix · 406 plots", and the blank rows skipped when there are any. */
+function fieldMapMeta(fieldMap) {
+  return [
+    fieldMap.format,
+    `${fieldMap.entries.length} plots`,
+    fieldMap.skippedBlank > 0 && `${fieldMap.skippedBlank} blank rows skipped`
+  ].filter(Boolean);
 }
+
+/** The stored field map's entries, in field order, in a short table that scrolls. */
+function FieldMapEntries({ roster }) {
+  const byPlot = roster.key === 'plot';
+  const entries = useMemo(() => sortEntries(roster.entries), [roster]);
+  return (
+    <Box sx={{ maxHeight: 280, overflowY: 'auto', border: 1, borderColor: 'divider', borderRadius: 1 }}>
+      <Table size="small" stickyHeader sx={{ '& .MuiTableCell-root': { py: 0.25 }, fontVariantNumeric: 'tabular-nums' }}>
+        <TableHead>
+          <TableRow>
+            {byPlot ? (
+              <TableCell>Plot ID</TableCell>
+            ) : (
+              <>
+                <TableCell>Row</TableCell>
+                <TableCell>Column</TableCell>
+              </>
+            )}
+            <TableCell>Genotype</TableCell>
+            <TableCell>Rep</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {entries.map((entry) => (
+            <TableRow key={byPlot ? entry.plotId : `${entry.row}-${entry.col}`}>
+              {byPlot ? (
+                <TableCell>{entry.plotId}</TableCell>
+              ) : (
+                <>
+                  <TableCell>{entry.row}</TableCell>
+                  <TableCell>{entry.col}</TableCell>
+                </>
+              )}
+              <TableCell>{entry.genotype}</TableCell>
+              <TableCell>{entry.rep || '—'}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </Box>
+  );
+}
+
+FieldMapEntries.propTypes = { roster: PropTypes.object.isRequired };
 
 // ==============================|| TRIALS - NEW TRIAL DIALOG ||============================== //
 
 /**
  * Creates a trial, or with `trial` edits that trial's details: the same form,
- * filled in, titled "Edit trial", with no plot roster. `onCreate` gets the form
- * either way.
+ * filled in, titled "Edit trial". The dialog does not call the API.
+ *
+ * The field map (plot roster) is parsed here as soon as a file is chosen
+ * (fieldMap.js), so a bad file shows its problem at once.
+ *  - New trial: `onCreate(form, fieldMap)`, fieldMap is { fileName, format,
+ *    key, entries } or null.
+ *  - Edit trial: `roster` is the stored field map (null when there is none),
+ *    with View, Change and Remove. `onCreate(form, change)`, change is a new
+ *    field map, 'remove', or null to keep the stored one.
  */
-export default function NewTrialDialog({ open, onClose, onCreate, trial = null, trials = [], busy = false, error = null }) {
+export default function NewTrialDialog({
+  open,
+  onClose,
+  onCreate,
+  trial = null,
+  trials = [],
+  busy = false,
+  error = null,
+  roster = null,
+  rosterLoading = false,
+  rosterError = null
+}) {
   const editing = Boolean(trial);
   const [values, setValues] = useState(EMPTY);
-  const [roster, setRoster] = useState(null);
-  const [rosterError, setRosterError] = useState(null);
+  const [fieldMap, setFieldMap] = useState(null); // a file chosen in this dialog, parsed
+  const [fieldMapError, setFieldMapError] = useState(null);
+  const [removeStored, setRemoveStored] = useState(false);
+  const [viewOpen, setViewOpen] = useState(false);
+  const changeInput = useRef(null);
 
   // reset whenever the dialog is reopened so it never shows a stale draft
   useEffect(() => {
     if (open) {
       setValues(trial ? { name: trial.name, crop: trial.crop, site: trial.site, season: trial.season } : EMPTY);
-      setRoster(null);
-      setRosterError(null);
+      setFieldMap(null);
+      setFieldMapError(null);
+      setRemoveStored(false);
+      setViewOpen(false);
     }
   }, [open, trial]);
 
@@ -80,27 +152,33 @@ export default function NewTrialDialog({ open, onClose, onCreate, trial = null, 
   const duplicate = trials.some((t) => t.id !== trial?.id && t.name.toLowerCase() === trimmed.name.toLowerCase());
   const canSubmit = Boolean(trimmed.name && trimmed.crop && trimmed.site) && !duplicate && !busy;
 
-  const handleRosterSelect = (fileList) => {
-    const file = fileList[0];
-    if (!/\.(csv|tsv|txt)$/i.test(file.name)) {
-      setRosterError('Plot roster must be a .csv or .tsv file.');
-      setRoster(null);
-      return;
+  const handleFieldMapSelect = async (fileList) => {
+    const file = fileList?.[0];
+    if (!file) return;
+    try {
+      const parsed = await readFieldMapFile(file);
+      setFieldMap(parsed);
+      setFieldMapError(null);
+      setRemoveStored(false);
+    } catch (err) {
+      setFieldMap(null);
+      setFieldMapError(err.message);
     }
-    setRosterError(null);
-    const reader = new FileReader();
-    reader.onload = () => {
-      const plots = countRosterRows(String(reader.result || ''));
-      setRoster({ name: file.name, bytes: file.size, plots });
-    };
-    reader.onerror = () => setRosterError('Could not read that file.');
-    reader.readAsText(file);
+  };
+  const clearFieldMap = () => {
+    setFieldMap(null);
+    setFieldMapError(null);
   };
 
   const handleSubmit = () => {
     if (!canSubmit) return;
-    onCreate(editing ? trimmed : { ...trimmed, plots: roster?.plots || 0, rosterFile: roster?.name || null });
+    if (editing) onCreate(trimmed, fieldMap ? rosterBody(fieldMap) : removeStored ? 'remove' : null);
+    else onCreate({ ...trimmed, plots: 0, rosterFile: null }, fieldMap ? rosterBody(fieldMap) : null);
   };
+
+  // The stored field map, shown with View, Change and Remove until a new file replaces it.
+  const showStored = editing && roster && !fieldMap;
+  const stagedFieldMap = fieldMap && { name: fieldMap.fileName, meta: fieldMapMeta(fieldMap) };
 
   return (
     <Dialog
@@ -195,34 +273,114 @@ export default function NewTrialDialog({ open, onClose, onCreate, trial = null, 
             <TextField id="trial-season" size="small" fullWidth value={values.season} onChange={set('season')} />
           </FormField>
 
-          {!editing && <Divider />}
+          <Divider />
 
-          {/* ---- plot roster ---- */}
-          {!editing && (
-            <Stack sx={{ gap: 1 }}>
-              <Stack direction="row" sx={{ gap: 1, alignItems: 'baseline' }}>
-                <Typography variant="subtitle1">Plot roster</Typography>
-                <Chip size="small" label="Optional" sx={{ height: 18, fontSize: '0.7rem', bgcolor: 'grey.100', color: 'text.secondary' }} />
-              </Stack>
-              <Typography variant="caption" color="text.secondary">
-                A CSV of <code>plot_id, genotype, rep</code> — your field book or plot map. This is what each flight&apos;s shapefile gets
-                checked against, so a mis-exported shapefile is caught before it produces numbers. You can add it later from trial settings.
-              </Typography>
-              <FileDropCard
-                label="Drop plot roster"
-                hint=".csv / .tsv — one row per plot"
-                accept=".csv,.tsv,.txt"
-                icon={<TableOutlined />}
-                error={rosterError}
-                staged={roster && { name: roster.name, meta: [formatBytes(roster.bytes), `${roster.plots} plots`] }}
-                onSelect={handleRosterSelect}
-                onClear={() => {
-                  setRoster(null);
-                  setRosterError(null);
-                }}
-              />
+          {/* ---- field map (plot roster) ---- */}
+          <Stack sx={{ gap: 1 }}>
+            <Stack direction="row" sx={{ gap: 1, alignItems: 'baseline' }}>
+              <Typography variant="subtitle1">Field map (plot roster)</Typography>
+              <Chip size="small" label="Optional" sx={{ height: 18, fontSize: '0.7rem', bgcolor: 'grey.100', color: 'text.secondary' }} />
             </Stack>
-          )}
+            <Typography variant="caption" color="text.secondary">
+              Which genotype grows in which plot. Use a table with <code>plot_id</code>, or <code>row</code> and <code>column</code>, then{' '}
+              <code>genotype</code> and <code>rep</code>, or a matrix like the field team&apos;s planting plan (each line is a row, each
+              cell a column). Every flight&apos;s plots are checked against it before upload.
+            </Typography>
+
+            {editing && rosterLoading && (
+              <Typography variant="body2" color="text.secondary">
+                Loading the field map…
+              </Typography>
+            )}
+            {editing && rosterError && (
+              <Typography variant="body2" color="error.main">
+                Could not load the field map: {rosterError}
+              </Typography>
+            )}
+
+            {showStored ? (
+              <>
+                <Stack direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Typography
+                    variant="body2"
+                    color={removeStored ? 'text.disabled' : 'text.primary'}
+                    sx={{ flex: 1, minWidth: 0, ...(removeStored && { textDecoration: 'line-through' }) }}
+                  >
+                    {[
+                      roster.fileName,
+                      roster.format,
+                      `${roster.entries.length} plots`,
+                      `added ${new Date(roster.uploadedAt).toLocaleDateString()} by ${roster.uploadedBy}`
+                    ].join(' · ')}
+                  </Typography>
+                  {removeStored ? (
+                    <>
+                      <Typography variant="caption" color="warning.dark">
+                        Removed on Save
+                      </Typography>
+                      <Button size="small" color="secondary" onClick={() => setRemoveStored(false)}>
+                        Undo
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <Button size="small" color="secondary" aria-expanded={viewOpen} onClick={() => setViewOpen((shown) => !shown)}>
+                        {viewOpen ? 'Hide' : 'View'}
+                      </Button>
+                      <Button size="small" color="secondary" onClick={() => changeInput.current?.click()}>
+                        Change
+                      </Button>
+                      <Button
+                        size="small"
+                        color="error"
+                        onClick={() => {
+                          setRemoveStored(true);
+                          setViewOpen(false);
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    </>
+                  )}
+                </Stack>
+                <input
+                  ref={changeInput}
+                  type="file"
+                  hidden
+                  accept={FIELD_MAP_ACCEPT}
+                  onChange={(event) => {
+                    handleFieldMapSelect(Array.from(event.target.files || []));
+                    event.target.value = '';
+                  }}
+                />
+                {fieldMapError && (
+                  <Typography variant="caption" color="error.main">
+                    {fieldMapError}
+                  </Typography>
+                )}
+                {viewOpen && !removeStored && <FieldMapEntries roster={roster} />}
+              </>
+            ) : (
+              <>
+                {editing && roster && fieldMap && (
+                  <Typography variant="caption" color="text.secondary">
+                    Replaces {roster.fileName} on Save.
+                  </Typography>
+                )}
+                <FileDropCard
+                  label="Drop field map"
+                  hint=".csv / .tsv: a table with one row per plot, or a planting plan matrix"
+                  accept={FIELD_MAP_ACCEPT}
+                  icon={<TableOutlined />}
+                  disabled={editing && rosterLoading}
+                  error={fieldMapError}
+                  staged={stagedFieldMap}
+                  onSelect={handleFieldMapSelect}
+                  onClear={clearFieldMap}
+                />
+              </>
+            )}
+          </Stack>
 
           {/* ---- what is derived ---- */}
           {!editing && (
@@ -269,5 +427,8 @@ NewTrialDialog.propTypes = {
   trial: PropTypes.object,
   trials: PropTypes.array,
   busy: PropTypes.bool,
-  error: PropTypes.string
+  error: PropTypes.string,
+  roster: PropTypes.object,
+  rosterLoading: PropTypes.bool,
+  rosterError: PropTypes.string
 };

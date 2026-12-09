@@ -6,7 +6,7 @@ import Typography from '@mui/material/Typography';
 export default function Footer() {
   return (
     <Typography variant="caption" component="footer" sx={{ color: 'text.disabled', p: '24px 16px 0px', mt: 'auto' }}>
-      &copy; {new Date().getFullYear()} Croplytix
+      &copy; {new Date().getFullYear()} PlotLytix
     </Typography>
   );
 }

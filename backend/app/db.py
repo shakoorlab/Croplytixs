@@ -18,6 +18,10 @@ Firestore layout
     results/{flightId}:v{n}        one per processing run, never changed
     decisions/{flightId}:{plotId}  a person's Accept or Reject on a plot (app/review.py)
     corrections/{flightId}:{plotId}  a reviewer's brush strokes on a plot (app/corrections.py)
+    rosters/{accountId}:{trialId}  the trial's field map (plot roster), if it has one
+
+The field map is not on the trial document: the trials list reads every trial
+document, and a field map can hold 10,000 entries.
 
 A trial's id (`guadeloupe-yam-2026`, minted from its name) only has to be
 unique within its account, so the account is part of the document id. Two
@@ -119,6 +123,14 @@ class Repo(Protocol):
     def list_corrections(self, flight_id: str) -> list[Doc]: ...
     def delete_corrections(self, flight_id: str) -> None: ...
 
+    # the trial's field map (plot roster): one per trial, by trial_key
+    def get_roster(self, account_id: str, trial_id: str) -> Doc | None: ...
+    def set_roster(self, doc: Doc) -> Doc:
+        """Store the field map of doc's accountId and trialId, replacing an old one."""
+
+    def delete_roster(self, account_id: str, trial_id: str) -> None:
+        """Remove the trial's field map; nothing happens when it has none."""
+
     def describe(self) -> str: ...
 
 
@@ -132,6 +144,7 @@ class MemoryRepo:
         self._results: dict[str, Doc] = {}
         self._decisions: dict[str, Doc] = {}
         self._corrections: dict[str, Doc] = {}
+        self._rosters: dict[str, Doc] = {}  # by trial_key
 
     def create_trial(self, doc: Doc) -> Doc:
         self._trials[trial_key(doc["accountId"], doc["id"])] = dict(doc)
@@ -227,6 +240,17 @@ class MemoryRepo:
     def delete_corrections(self, flight_id: str) -> None:
         self._corrections = {k: d for k, d in self._corrections.items() if d.get("flightId") != flight_id}
 
+    def get_roster(self, account_id: str, trial_id: str) -> Doc | None:
+        doc = self._rosters.get(trial_key(account_id, trial_id))
+        return copy.deepcopy(doc) if doc else None
+
+    def set_roster(self, doc: Doc) -> Doc:
+        self._rosters[trial_key(doc["accountId"], doc["trialId"])] = copy.deepcopy(doc)
+        return doc
+
+    def delete_roster(self, account_id: str, trial_id: str) -> None:
+        self._rosters.pop(trial_key(account_id, trial_id), None)
+
     def describe(self) -> str:
         return "memory"
 
@@ -240,6 +264,7 @@ class FirestoreRepo:
     RESULTS = "results"
     DECISIONS = "decisions"
     CORRECTIONS = "corrections"
+    ROSTERS = "rosters"
 
     def __init__(self, project: str | None = None, database: str = "(default)"):
         from google.cloud import firestore
@@ -376,6 +401,18 @@ class FirestoreRepo:
 
     def delete_corrections(self, flight_id: str) -> None:
         self._delete_where(self.CORRECTIONS, "flightId", flight_id)
+
+    # -- field maps -----------------------------------------------------------
+    def get_roster(self, account_id: str, trial_id: str) -> Doc | None:
+        snap = self._db.collection(self.ROSTERS).document(trial_key(account_id, trial_id)).get()
+        return snap.to_dict() if snap.exists else None
+
+    def set_roster(self, doc: Doc) -> Doc:
+        self._db.collection(self.ROSTERS).document(trial_key(doc["accountId"], doc["trialId"])).set(doc)
+        return doc
+
+    def delete_roster(self, account_id: str, trial_id: str) -> None:
+        self._db.collection(self.ROSTERS).document(trial_key(account_id, trial_id)).delete()
 
     def describe(self) -> str:
         return f"firestore:{self._database}"
