@@ -21,7 +21,7 @@ export const EMPTY_MAPPING = { identity: 'single', plot_id: '', row: '', col: ''
  * id_parcelle. Guessing from the real field list saves the common case; the user
  * still confirms or corrects it in the mapping card.
  */
-const FIELD_HINTS = {
+export const FIELD_HINTS = {
   plot_id: [/^plot[_ ]?(no|id|num)?$/i, /parcelle/i, /^id$/i, /plot/i],
   row: [/^row$/i, /^ligne$/i, /^rang$/i],
   col: [/^col(umn)?$/i, /^range$/i, /^colonne$/i],

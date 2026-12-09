@@ -24,7 +24,7 @@ import MainCard from 'components/MainCard';
 import PageHeader from 'components/PageHeader';
 import NewTrialDialog from 'sections/trials/NewTrialDialog';
 import TrialActions from 'sections/trials/TrialActions';
-import { createTrial, trialPlots, useTrials } from 'api/trials';
+import { createTrial, putRoster, trialPlots, useTrials } from 'api/trials';
 import formatRelative from 'utils/formatRelative';
 
 // assets
@@ -75,14 +75,24 @@ export default function TrialsLobby() {
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState(null);
 
-  const handleCreate = async (form) => {
+  // The trial first, then its field map. A field map that fails to save does
+  // not undo the trial: the trial's page says so, and Edit trial can add it.
+  const handleCreate = async (form, fieldMap) => {
     setCreating(true);
     setCreateError(null);
     try {
       const trial = await createTrial(form);
+      let rosterError = null;
+      if (fieldMap) {
+        try {
+          await putRoster(trial.id, fieldMap);
+        } catch (err) {
+          rosterError = `Trial created, but the field map was not saved: ${err.message}. You can add it from Edit trial.`;
+        }
+      }
       await mutate();
       setDialogOpen(false);
-      navigate(`/trials/${trial.id}`);
+      navigate(`/trials/${trial.id}`, rosterError ? { state: { rosterError } } : undefined);
     } catch (err) {
       setCreateError(err.message);
     } finally {

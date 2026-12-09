@@ -33,10 +33,12 @@ import { plotName } from 'sections/trials/reviewer/fieldGeometry';
 import FlightDeleteAction from 'sections/trials/FlightDeleteAction';
 import FieldExpandedView from 'sections/trials/FieldExpandedView';
 import PlotDetailsBar from 'sections/trials/PlotDetailsBar';
+import FieldMapNotice from 'sections/trials/FieldMapNotice';
+import { compareFieldMap } from 'sections/trials/flight-setup/fieldMap';
 import { stepPlot } from 'sections/trials/overlayGeometry';
 import { arrowStep, scrollWithin } from 'sections/trials/plotSteps';
 import { NESTED_PANEL_FRAMED } from 'sections/trials/surfaces';
-import { useFlight, useFlightResults, useTrial } from 'api/trials';
+import { useFlight, useFlightResults, useRoster, useTrial } from 'api/trials';
 import { sourceLabel } from 'sections/trials/RunsTable';
 import formatRelative from 'utils/formatRelative';
 import { useLocalStorage } from 'hooks/useLocalStorage';
@@ -237,6 +239,18 @@ export default function FlightDetail() {
   }, [plots, filter, search]);
   // The Rep header follows the mapping this version ran with.
   const repHeader = repLabel(resultMapping(results, flight));
+
+  // The shown result's plots against the trial's field map as it is now (an
+  // older version too). Read-only: nothing else on the page uses it.
+  const { data: roster } = useRoster(trialId);
+  const fieldCheck = useMemo(() => {
+    if (!roster || !results) return null;
+    const mapping = resultMapping(results, flight);
+    return compareFieldMap(plots, roster, {
+      plotIdMapped: mapping.identity === 'single' && Boolean(mapping.plot_id),
+      genotypeMapped: Boolean(mapping.genotype)
+    });
+  }, [roster, results, flight, plots]);
   const estimateRows = useMemo(() => (view === 'estimate' ? sortByGrid(rows) : NONE), [view, rows]);
 
   // One selected plot, shown on the field picture and marked in the table. It
@@ -583,6 +597,11 @@ export default function FlightDetail() {
                         flightLabel={`Flight ${flight.flightDate}`}
                         reviewerHref={reviewerHref}
                         reviewerNote={reviewerNote}
+                      />
+
+                      <FieldMapNotice
+                        check={fieldCheck}
+                        fieldMap={roster ? { fileName: roster.fileName, count: roster.entries.length } : null}
                       />
 
                       <Stack direction="row" sx={{ gap: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>

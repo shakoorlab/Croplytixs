@@ -25,6 +25,7 @@ export function isWorking(flight) {
 export const trialsKey = () => '/api/trials';
 export const trialKey = (trialId) => (trialId ? `/api/trials/${trialId}` : null);
 export const flightsKey = (trialId) => (trialId ? `/api/trials/${trialId}/flights` : null);
+export const rosterKey = (trialId) => (trialId ? `/api/trials/${trialId}/roster` : null);
 
 /**
  * Every status the API can put on a flight — the `Flight.status` Literal in
@@ -85,6 +86,40 @@ export function useFlight(trialId, flightId) {
   const { data, error, isLoading, mutate } = useFlights(trialId);
   const flight = data ? data.find((candidate) => candidate.id === flightId) || null : undefined;
   return { flight, flights: data, error, isLoading, mutate };
+}
+
+/**
+ * The trial's field map (plot roster): { fileName, format, key, entries,
+ * uploadedAt, uploadedBy }, or null when it has none (the API answers 404).
+ * Any other error is thrown. A null `trialId` fetches nothing.
+ */
+export function useRoster(trialId) {
+  return useSWR(
+    rosterKey(trialId),
+    async (path) => {
+      try {
+        return await apiFetch(path);
+      } catch (error) {
+        if (error.status === 404) return null;
+        throw error;
+      }
+    },
+    opts
+  );
+}
+
+/**
+ * PUT /api/trials/{id}/roster: stores the field map that fieldMap.js parsed,
+ * { fileName, format, key, entries }, replacing an old one. The trial's plot
+ * count becomes the entry count. Answers a summary with `entries` as a count.
+ */
+export function putRoster(trialId, roster) {
+  return apiFetch(rosterKey(trialId), { method: 'PUT', json: roster });
+}
+
+/** DELETE /api/trials/{id}/roster: removes the field map; the trial's plot count goes back to 0. */
+export function deleteRoster(trialId) {
+  return apiFetch(rosterKey(trialId), { method: 'DELETE' });
 }
 
 /** POST /api/trials — body is the dialog's form; the API mints the id. */

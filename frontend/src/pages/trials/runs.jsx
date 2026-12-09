@@ -30,6 +30,8 @@ export default function TrialRuns() {
   // Set by the upload page when it sends the user back here. Held in history
   // state, so a reload of this entry still shows it until it is dismissed.
   const uploaded = location.state?.uploaded;
+  // Set by the trials list when a new trial's field map could not be saved.
+  const rosterError = location.state?.rosterError;
   const dismissUploaded = () => navigate(location.pathname, { replace: true, state: null });
 
   const { data: trial, error: trialError, isLoading: trialLoading } = useTrial(trialId);
@@ -124,6 +126,20 @@ export default function TrialRuns() {
               }
             >
               Could not load flights — {runsError.message}
+            </Alert>
+          )}
+          {rosterError && (
+            <Alert
+              severity="warning"
+              variant="outlined"
+              sx={{ mb: 2 }}
+              action={
+                <Button color="inherit" size="small" onClick={dismissUploaded}>
+                  Dismiss
+                </Button>
+              }
+            >
+              {rosterError}
             </Alert>
           )}
           {uploaded && (

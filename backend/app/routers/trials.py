@@ -14,10 +14,16 @@ account, and another account's trial answers 404 like a missing one.
 A trial's details can be edited (PATCH; the id never changes), and a trial is
 deleted with all of its flights (DELETE), one flight at a time
 (flights.delete_flight_data).
+
+A trial can have one field map (plot roster): PUT, GET and DELETE
+/trials/{id}/roster. The browser parses the file (frontend fieldMap.js) and
+sends the entries; the API checks and stores them. The trial's `plots` is the
+field map's entry count, and `rosterFile` its file name.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Response
@@ -26,13 +32,16 @@ from ..auth import User, current_account, current_user
 from ..db import Repo, utcnow
 from ..deps import get_repo, get_store
 from ..ids import slugify, unique_slug
-from ..schemas import Trial, TrialCreate, TrialUpdate
+from ..schemas import RosterIn, Trial, TrialCreate, TrialUpdate
 from ..storage import ObjectStore
 from .flights import delete_flight_data, is_busy
 
 log = logging.getLogger("croplytix.trials")
 
 router = APIRouter(prefix="/trials", tags=["trials"])
+
+# Firestore keeps a document under 1 MiB. Below that, with room for field names.
+ROSTER_MAX_BYTES = 900_000
 
 
 def _name_taken(repo: Repo, account: str, name: str, ignore: str | None = None) -> bool:
@@ -152,6 +161,117 @@ def delete_trial(
                 f"could not be removed ({type(exc).__name__}). Try again to finish the delete.",
             ) from exc
         log.info("flight deleted: account=%s trial=%s flight=%s objects=%d by=%s", account, trial_id, flight["id"], removed, by)
+    repo.delete_roster(account, trial_id)
     repo.delete_trial(account, trial_id)
     log.info("trial deleted: account=%s trial=%s flights=%d by=%s", account, trial_id, len(flights), by)
+    return Response(status_code=204)
+
+
+# ---------------------------------------------------------------------------
+# field map (plot roster)
+# ---------------------------------------------------------------------------
+def _entry_name(entry: dict, key: str) -> str:
+    """How the pages name a plot: r{row}_c{col}, or its plot ID."""
+    return entry["plotId"] if key == "plot" else f"r{entry['row']}_c{entry['col']}"
+
+
+def _refuse(problem: str, names: list[str]) -> None:
+    more = f" and {len(names) - 3} more" if len(names) > 3 else ""
+    raise HTTPException(422, f"{problem}: {', '.join(names[:3])}{more}.")
+
+
+def _check_roster(body: RosterIn) -> list[dict]:
+    """The entries to store, without empty fields. 422 when the key does not
+    fit the entries or a plot is listed twice."""
+    if body.format == "matrix" and body.key != "position":
+        raise HTTPException(422, "A matrix field map lists plots by row and column (key 'position').")
+    entries = [e.model_dump(exclude_none=True) for e in body.entries]
+    if body.key == "plot":
+        lacking = [str(n + 1) for n, e in enumerate(entries) if not (e.get("plotId") or "").strip()]
+        if lacking:
+            _refuse("These entries have no plot ID", lacking)
+    else:
+        lacking = [str(n + 1) for n, e in enumerate(entries) if "row" not in e or "col" not in e]
+        if lacking:
+            _refuse("These entries have no row and column", lacking)
+    seen: set[str] = set()
+    repeated: list[str] = []
+    for entry in entries:
+        name = _entry_name(entry, body.key)
+        if name in seen and name not in repeated:
+            repeated.append(name)
+        seen.add(name)
+    if repeated:
+        _refuse("Some plots are listed more than once", repeated)
+    return entries
+
+
+def _roster_summary(doc: dict) -> dict:
+    return {
+        "fileName": doc["fileName"],
+        "format": doc["format"],
+        "key": doc["key"],
+        "entries": len(doc["entries"]),
+        "uploadedAt": doc["uploadedAt"],
+        "uploadedBy": doc["uploadedBy"],
+    }
+
+
+def _owned_trial(repo: Repo, account: str, trial_id: str) -> dict:
+    trial = repo.get_trial(account, trial_id)
+    if not trial:
+        raise HTTPException(404, f"No trial with id '{trial_id}'.")
+    return trial
+
+
+@router.put("/{trial_id}/roster")
+def put_roster(
+    body: RosterIn,
+    trial_id: str,
+    user: User = Depends(current_user),
+    account: str = Depends(current_account),
+    repo: Repo = Depends(get_repo),
+):
+    """Stores the trial's field map, replacing an old one. The trial's plot count
+    becomes the field map's entry count. Answers a summary, without the entries."""
+    _owned_trial(repo, account, trial_id)
+    entries = _check_roster(body)
+    doc = {
+        "accountId": account,
+        "trialId": trial_id,
+        "fileName": body.fileName,
+        "format": body.format,
+        "key": body.key,
+        "entries": entries,
+        "uploadedAt": utcnow(),
+        "uploadedBy": user.email or user.uid,
+    }
+    size = len(json.dumps(doc).encode())
+    if size > ROSTER_MAX_BYTES:
+        raise HTTPException(
+            413, f"This field map is too large to store ({size // 1000} KB). The limit is about {ROSTER_MAX_BYTES // 1000} KB."
+        )
+    repo.set_roster(doc)
+    repo.update_trial(account, trial_id, {"plots": len(entries), "rosterFile": body.fileName})
+    log.info("field map stored: account=%s trial=%s entries=%d by=%s", account, trial_id, len(entries), doc["uploadedBy"])
+    return _roster_summary(doc)
+
+
+@router.get("/{trial_id}/roster")
+def get_roster(trial_id: str, account: str = Depends(current_account), repo: Repo = Depends(get_repo)):
+    """The trial's field map with its entries, or 404 when it has none."""
+    _owned_trial(repo, account, trial_id)
+    doc = repo.get_roster(account, trial_id)
+    if not doc:
+        raise HTTPException(404, f"Trial '{trial_id}' has no field map.")
+    return doc
+
+
+@router.delete("/{trial_id}/roster", status_code=204)
+def delete_roster(trial_id: str, account: str = Depends(current_account), repo: Repo = Depends(get_repo)):
+    """Removes the trial's field map and sets its plot count back to 0. Calling it
+    again does no harm."""
+    _owned_trial(repo, account, trial_id)
+    repo.delete_roster(account, trial_id)
+    repo.update_trial(account, trial_id, {"plots": 0, "rosterFile": None})
     return Response(status_code=204)
