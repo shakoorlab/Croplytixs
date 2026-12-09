@@ -19,7 +19,7 @@ import LoginForm from 'sections/auth/LoginForm';
 export default function Login() {
   useEffect(() => {
     const previous = document.title;
-    document.title = 'Sign in · Croplytix';
+    document.title = 'Sign in · PlotLytix';
     return () => {
       document.title = previous;
     };
@@ -56,7 +56,7 @@ export default function Login() {
         </Box>
 
         <Typography variant="caption" sx={{ display: { xs: 'block', md: 'none' }, color: 'text.disabled' }}>
-          &copy; {new Date().getFullYear()} Croplytix
+          &copy; {new Date().getFullYear()} PlotLytix
         </Typography>
       </Box>
     </Box>

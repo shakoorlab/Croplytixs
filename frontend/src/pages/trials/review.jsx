@@ -119,7 +119,7 @@ export default function TrialReview() {
   }, [plots, filter, search]);
 
   const crumbs = [
-    { label: 'Croplytix', to: '/' },
+    { label: 'PlotLytix', to: '/' },
     { label: 'Field Trials', to: '/trials' }
   ];
 

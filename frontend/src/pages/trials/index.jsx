@@ -109,7 +109,7 @@ export default function TrialsLobby() {
     <Grid container rowSpacing={2.5} columnSpacing={2.75}>
       <Grid size={12}>
         <PageHeader
-          crumbs={[{ label: 'Croplytix', to: '/' }, { label: 'Field Trials' }]}
+          crumbs={[{ label: 'PlotLytix', to: '/' }, { label: 'Field Trials' }]}
           title="Field Trials"
           subtitle="Each trial owns a plot roster and accumulates flights across a season"
           actions={

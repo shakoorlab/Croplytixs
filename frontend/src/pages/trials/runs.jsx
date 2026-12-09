@@ -53,7 +53,7 @@ export default function TrialRuns() {
   };
 
   const crumbs = [
-    { label: 'Croplytix', to: '/' },
+    { label: 'PlotLytix', to: '/' },
     { label: 'Field Trials', to: '/trials' }
   ];
 

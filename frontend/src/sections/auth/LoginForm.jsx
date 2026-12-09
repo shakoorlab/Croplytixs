@@ -197,7 +197,7 @@ export default function LoginForm() {
       <Stack direction="row" sx={{ gap: 1.5, alignItems: 'flex-start', color: 'text.secondary' }}>
         <TeamOutlined style={{ fontSize: '1rem', marginTop: 2 }} />
         <Typography variant="body1" sx={{ color: 'text.secondary' }}>
-          Croplytix is invite-only. To get access, ask a project admin to add your email.
+          PlotLytix is invite-only. To get access, ask a project admin to add your email.
         </Typography>
       </Stack>
 

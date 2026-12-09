@@ -341,7 +341,7 @@ export default function FlightDateSetup() {
       <Grid size={12}>
         <PageHeader
           crumbs={[
-            { label: 'Croplytix', to: '/' },
+            { label: 'PlotLytix', to: '/' },
             { label: 'Field Trials', to: '/trials' },
             { label: trial?.name || trialId, to: flightsUrl },
             { label: 'Upload Imagery' }

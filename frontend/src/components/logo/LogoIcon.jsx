@@ -5,7 +5,7 @@ import logoIcon from 'assets/images/logo_icon.png';
 
 // ==============================|| LOGO - ICON ||============================== //
 
-export default function LogoIcon({ alt = 'Croplytix', size = 28 }) {
+export default function LogoIcon({ alt = 'PlotLytix', size = 28 }) {
   return <img src={logoIcon} alt={alt} style={{ height: size, width: size, display: 'block' }} />;
 }
 

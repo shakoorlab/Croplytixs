@@ -427,7 +427,7 @@ export default function FlightDetail() {
   );
 
   const crumbs = [
-    { label: 'Croplytix', to: '/' },
+    { label: 'PlotLytix', to: '/' },
     { label: 'Field Trials', to: '/trials' },
     { label: trial?.name || trialId, to: `/trials/${trialId}` }
   ];
