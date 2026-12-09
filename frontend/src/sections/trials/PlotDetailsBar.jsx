@@ -71,7 +71,13 @@ export default function PlotDetailsBar({
         variant="body2"
         aria-live="polite"
         color={plot ? 'text.primary' : 'text.secondary'}
-        sx={{ flexShrink: 0, fontWeight: plot ? 600 : 400, whiteSpace: plot ? 'nowrap' : 'normal' }}
+        sx={{
+          flexShrink: 0,
+          fontWeight: plot ? 600 : 400,
+          whiteSpace: plot ? 'nowrap' : 'normal',
+          // digits of one width, so the values beside it shift less at each step
+          ...(plot && { fontVariantNumeric: 'tabular-nums' })
+        }}
       >
         {plot ? label : 'Select a plot on the picture or in the table to see its values here · ↑ ↓ step through plots.'}
       </Typography>
@@ -79,7 +85,15 @@ export default function PlotDetailsBar({
         <>
           {/* the Detailed layout can be wider than the bar: it scrolls sideways here, not the page */}
           <Box sx={{ flex: 1, minWidth: 0, overflowX: 'auto' }}>
-            <Table size="small" sx={{ width: 'auto', '& .MuiTableCell-root': { borderBottom: 0, py: 0.25 } }}>
+            {/* headers and values stay on one line: when space is tight the row scrolls instead */}
+            <Table
+              size="small"
+              sx={{
+                width: 'auto',
+                '& .MuiTableCell-root': { borderBottom: 0, py: 0.25, px: 1.25 },
+                '& .MuiTableCell-head, & .MuiTableCell-body': { whiteSpace: 'nowrap' }
+              }}
+            >
               <TableHead>
                 <TableRow>{header}</TableRow>
               </TableHead>
