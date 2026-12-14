@@ -10,12 +10,12 @@ import Chip from '@mui/material/Chip';
 
 // project imports
 import MainCard from 'components/MainCard';
+import { useIsModelManager } from 'api/modelOptions';
+import { useModelRequests } from 'api/labelSets';
 
 export const MODEL_TABS = [
   { key: 'registry', label: 'Registry', path: '' },
-  { key: 'labels', label: 'Label pool', path: '/labels' },
-  { key: 'runs', label: 'Training runs', path: '/runs' },
-  { key: 'benchmark', label: 'Benchmark', path: '/benchmark' }
+  { key: 'requests', label: 'Requests', path: '/requests', managerOnly: true }
 ];
 
 // ==============================|| MODELS - WORKSPACE TABS ||============================== //
@@ -25,19 +25,24 @@ export const MODEL_TABS = [
  * the ML engineer's area needs nothing new to learn — but it is its own area,
  * not a tab inside a trial: training data is cross-trial by nature, and a
  * "retrain" button next to a breeder's export button invites accidents.
+ *
+ * Requests is shown to a Model manager only, with the pending count as a badge.
  */
-export default function ModelsTabs({ current = 'registry', counts = {}, disableGutters = false, children }) {
+export default function ModelsTabs({ current = 'registry', disableGutters = false, children }) {
   const navigate = useNavigate();
-  const index = Math.max(
-    MODEL_TABS.findIndex((tab) => tab.key === current),
-    0
-  );
+  const { isManager } = useIsModelManager();
+  const { data: pending } = useModelRequests('pending', isManager);
+  const tabs = MODEL_TABS.filter((tab) => !tab.managerOnly || isManager);
+  const counts = { requests: Array.isArray(pending) ? pending.length : 0 };
+  const found = tabs.findIndex((tab) => tab.key === current);
+  // A member on /models/requests: no tab is selected.
+  const index = found >= 0 ? found : false;
 
   return (
     <MainCard content={false}>
       <Tabs
         value={index}
-        onChange={(event, next) => navigate(`/models${MODEL_TABS[next].path}`)}
+        onChange={(event, next) => navigate(`/models${tabs[next].path}`)}
         variant="scrollable"
         scrollButtons="auto"
         aria-label="Models workspace"
@@ -49,7 +54,7 @@ export default function ModelsTabs({ current = 'registry', counts = {}, disableG
           '& .MuiTabs-indicator': { backgroundColor: 'primary.main', height: 3, borderRadius: '3px 3px 0 0' }
         }}
       >
-        {MODEL_TABS.map((tab) => (
+        {tabs.map((tab) => (
           <Tab
             key={tab.key}
             id={`models-tab-${tab.key}`}
@@ -80,8 +85,8 @@ export default function ModelsTabs({ current = 'registry', counts = {}, disableG
 
       <Box
         role="tabpanel"
-        id={`models-tabpanel-${MODEL_TABS[index].key}`}
-        aria-labelledby={`models-tab-${MODEL_TABS[index].key}`}
+        id={`models-tabpanel-${current}`}
+        aria-labelledby={`models-tab-${current}`}
         sx={disableGutters ? { py: 0 } : { p: 3 }}
       >
         {children}
@@ -91,8 +96,7 @@ export default function ModelsTabs({ current = 'registry', counts = {}, disableG
 }
 
 ModelsTabs.propTypes = {
-  current: PropTypes.oneOf(['registry', 'labels', 'runs', 'benchmark']),
-  counts: PropTypes.object,
+  current: PropTypes.oneOf(['registry', 'requests']),
   disableGutters: PropTypes.bool,
   children: PropTypes.node
 };

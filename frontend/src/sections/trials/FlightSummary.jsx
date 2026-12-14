@@ -7,6 +7,7 @@ import Grid from '@mui/material/Grid';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import Link from '@mui/material/Link';
+import Chip from '@mui/material/Chip';
 import LinearProgress from '@mui/material/LinearProgress';
 
 // project imports
@@ -15,12 +16,12 @@ import InfoTip from 'components/InfoTip';
 import FlightStatusChip from 'sections/trials/FlightStatusChip';
 import MapCopies from 'sections/trials/MapCopies';
 import FlightUploadControls from 'sections/trials/FlightUpload';
-import LifecycleChip from 'sections/models/LifecycleChip';
 import { NESTED_PANEL } from 'sections/trials/surfaces';
 import { formatBytes } from 'sections/trials/flight-setup/utils';
 import { FLIGHT_STATUSES } from 'api/trials';
 import { apiDownload } from 'api/client';
-import { MODELS } from 'api/models';
+import { useModelOptions } from 'api/modelOptions';
+import { findModel } from 'sections/trials/modelChoice';
 
 // assets
 import DashboardOutlined from '@ant-design/icons/DashboardOutlined';
@@ -180,7 +181,8 @@ const MAX_DOWNLOAD_BYTES = 31 * 1024 * 1024;
 export default function FlightSummary({ trialId, flight, onChanged, onUploadCancelled }) {
   const awaitingUpload = flight.status === 'awaiting_upload';
   const [downloadError, setDownloadError] = useState(null);
-  const model = MODELS.find((candidate) => candidate.id === flight.modelId || candidate.label === flight.model);
+  const { models } = useModelOptions();
+  const { model, label: modelLabel } = findModel(models, flight.modelId, flight.model);
   const { ortho, shapefile, mapping, offset } = flight;
   const fromPositions = mapping?.identity === 'position'; // rows and columns worked out from where the boxes sit
   const hasPlotGrid = Boolean(mapping?.plot_id || mapping?.row || fromPositions || offset || flight.insetCm != null);
@@ -266,13 +268,13 @@ export default function FlightSummary({ trialId, flight, onChanged, onUploadCanc
         <Grid size={{ xs: 12, lg: 4 }}>
           <SectionBox title="Processing Settings" icon={<SettingOutlined />} accent="secondary">
             <Row label="Model" help={HELP.model}>
-              {flight.model ? (
+              {modelLabel ? (
                 <>
                   <Stack direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
                     <Box component="span" sx={mono}>
-                      {flight.model}
+                      {modelLabel}
                     </Box>
-                    {model && <LifecycleChip status={model.status} />}
+                    {model?.default && <Chip size="small" label="Default" sx={{ bgcolor: 'primary.lighter', color: 'primary.main' }} />}
                   </Stack>
                   <Detail>Pinned for this run. Running again with another version adds a separate set of results.</Detail>
                 </>

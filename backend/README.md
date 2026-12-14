@@ -90,6 +90,10 @@ the end of `docs/gcp-setup.md` (Application Default Credentials).
 | GET | `/api/trials/{trial_id}/label-sets/preview` | what a set would hold, without building it (`?kind=&flightIds=a,b`); for a submission also new, changed and alreadySubmitted |
 | GET | `/api/trials/{trial_id}/label-sets/{set_id}` | one label set: status (queued, running, complete or failed), counts, error |
 | GET | `/api/trials/{trial_id}/label-sets/{set_id}/download` | a signed link to the set's labels.zip, good for 15 minutes; 409 until the set is complete |
+| GET | `/api/model-requests` | Model manager only: submissions of every account, newest first (`?state=pending`, the default, or `approved`, `denied`, `all`) |
+| GET | `/api/model-requests/{set_id}/download` | Model manager only: a signed link to a submission's labels.zip, good for 15 minutes; 409 until it is complete |
+| POST | `/api/model-requests/{set_id}/approve` | Model manager only: approve a complete, pending submission |
+| POST | `/api/model-requests/{set_id}/deny` | Model manager only: deny a pending submission, `{reason}` (1 to 500 characters); the member sees the reason |
 | PUT / DELETE | `/api/local-uploads/{session_id}` | local runs only: stands in for Cloud Storage's upload sessions |
 | GET / HEAD | `/api/local-objects/{token}` | local runs only: stands in for Cloud Storage's signed URLs (Range requests included) |
 

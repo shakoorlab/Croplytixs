@@ -269,6 +269,15 @@ class LabelSetCreate(BaseModel):
     permission: bool | None = None
 
 
+class DenyRequest(BaseModel):
+    """POST /model-requests/{id}/deny: why the submission is not used. The
+    member sees this text."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    reason: str = Field(min_length=1, max_length=500)
+
+
 class DecisionRequest(BaseModel):
     """A person's call on a plot's measurement (app/review.py)."""
 

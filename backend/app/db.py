@@ -144,6 +144,10 @@ class Repo(Protocol):
     def list_label_sets(self, account_id: str, trial_id: str) -> list[Doc]:
         """The trial's label sets, newest first."""
 
+    def list_submissions(self, review_state: str | None = None) -> list[Doc]:
+        """Submissions of every account, newest first; only those whose
+        review.state is `review_state` when given. For the Model manager."""
+
     def update_label_set(self, set_id: str, fields: Doc) -> None: ...
     def delete_label_set(self, set_id: str) -> None: ...
 
@@ -282,6 +286,14 @@ class MemoryRepo:
 
     def list_label_sets(self, account_id: str, trial_id: str) -> list[Doc]:
         rows = [copy.deepcopy(d) for d in self._label_sets.values() if d.get("accountId") == account_id and d.get("trialId") == trial_id]
+        return sorted(rows, key=lambda d: d.get("createdAt") or "", reverse=True)
+
+    def list_submissions(self, review_state: str | None = None) -> list[Doc]:
+        rows = [
+            copy.deepcopy(d)
+            for d in self._label_sets.values()
+            if d.get("kind") == "submission" and (review_state is None or (d.get("review") or {}).get("state") == review_state)
+        ]
         return sorted(rows, key=lambda d: d.get("createdAt") or "", reverse=True)
 
     def update_label_set(self, set_id: str, fields: Doc) -> None:
@@ -478,6 +490,17 @@ class FirestoreRepo:
             .where(filter=FieldFilter("accountId", "==", account_id))
             .where(filter=FieldFilter("trialId", "==", trial_id))
         )
+        rows = [s.to_dict() for s in query.stream()]
+        return sorted(rows, key=lambda d: d.get("createdAt") or "", reverse=True)
+
+    def list_submissions(self, review_state: str | None = None) -> list[Doc]:
+        # Equality filters only, sorted here, for the same reason as
+        # list_label_sets: no composite index to create by hand.
+        from google.cloud.firestore_v1 import FieldFilter
+
+        query = self._db.collection(self.LABEL_SETS).where(filter=FieldFilter("kind", "==", "submission"))
+        if review_state is not None:
+            query = query.where(filter=FieldFilter("review.state", "==", review_state))
         rows = [s.to_dict() for s in query.stream()]
         return sorted(rows, key=lambda d: d.get("createdAt") or "", reverse=True)
 
