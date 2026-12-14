@@ -39,6 +39,15 @@ class Settings(BaseSettings):
     # neither set — failing at deploy beats failing on the first request.
     AUTH_PROJECT_ID: str | None = None
 
+    # ---- roles ------------------------------------------------------------------
+    # Who is a Model manager: comma-separated emails, compared trimmed and in
+    # lower case. Everyone else is a member. On Cloud Run the value is set on the
+    # service, not in this repository (docs/gcp-setup.md).
+    MODEL_MANAGER_EMAILS: str = ""
+
+    def model_manager_emails(self) -> set[str]:
+        return {e.strip().lower() for e in self.MODEL_MANAGER_EMAILS.split(",") if e.strip()}
+
     # ---- local adapter ----------------------------------------------------------
     LOCAL_STORAGE_DIR: str = "./.data/objects"
 

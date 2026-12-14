@@ -23,6 +23,7 @@ import FormField from 'components/FormField';
 import InfoTip from 'components/InfoTip';
 import { NESTED_PANEL } from 'sections/trials/surfaces';
 import { ALTITUDES, checkCaptureFit } from './constants';
+import { modelHelp } from 'sections/trials/modelChoice';
 
 // assets
 import CloudUploadOutlined from '@ant-design/icons/CloudUploadOutlined';
@@ -88,10 +89,14 @@ CaptureExplanation.propTypes = {
 // ==============================|| FLIGHT SETUP - FLIGHT DETAILS PANEL ||============================== //
 
 /**
- * The facts about the flight that the files can't say for themselves — when it
- * was flown and with what — plus the upload. How to *process* the flight (model,
- * area denominator) is not asked here: it is chosen when the flight is run, from
- * its own page, once its files and map copies exist.
+ * The facts about the flight that the files can't say for themselves (when it
+ * was flown and with what), the model to process it with, and the upload.
+ * Processing starts by itself after ingest, with this model; the flight's page
+ * can run it again with another.
+ *
+ * `models` is GET /api/models; `model` is the chosen one. When the list can't
+ * be read (`modelsUnavailable`), the select shows the default and is disabled,
+ * and the upload still goes ahead.
  */
 export default function FlightDetailsPanel({
   values,
@@ -106,7 +111,11 @@ export default function FlightDetailsPanel({
   actualBands = null,
   uploadSummary,
   onUpload,
-  onOverrideGsd
+  onOverrideGsd,
+  models = [],
+  model = null,
+  modelsUnavailable = false,
+  onModelChange
 }) {
   const set = (key) => (event) => onChange({ ...values, [key]: event.target.value });
 
@@ -256,6 +265,37 @@ export default function FlightDetailsPanel({
               </Alert>
             )}
           </Grid>
+
+          {/* model: on wide screens on the second row, after the capture check */}
+          {model && (
+            <Grid size={{ xs: 12, md: 4 }} sx={{ order: { md: 2 } }}>
+              <FormField id="run-model" label="Model">
+                <TextField
+                  id="run-model"
+                  select
+                  size="small"
+                  fullWidth
+                  value={model.id}
+                  onChange={(event) => onModelChange?.(event.target.value)}
+                  disabled={uploading || modelsUnavailable}
+                  slotProps={{ select: { labelId: 'run-model-label' } }}
+                >
+                  {(models.length ? models : [model]).map((option) => (
+                    <MenuItem key={option.id} value={option.id}>
+                      {option.label}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </FormField>
+              <Typography
+                variant="caption"
+                color={modelsUnavailable ? 'warning.dark' : 'text.secondary'}
+                sx={{ display: 'block', mt: 0.5 }}
+              >
+                {modelsUnavailable ? `The model list could not be loaded. ${model.label} is used.` : modelHelp(model)}
+              </Typography>
+            </Grid>
+          )}
         </Grid>
       </Box>
 
@@ -326,5 +366,9 @@ FlightDetailsPanel.propTypes = {
   actualBands: PropTypes.number,
   uploadSummary: PropTypes.string,
   onUpload: PropTypes.func,
-  onOverrideGsd: PropTypes.func
+  onOverrideGsd: PropTypes.func,
+  models: PropTypes.array,
+  model: PropTypes.object,
+  modelsUnavailable: PropTypes.bool,
+  onModelChange: PropTypes.func
 };

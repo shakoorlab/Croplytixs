@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import Avatar from '@mui/material/Avatar';
 import Box from '@mui/material/Box';
 import ButtonBase from '@mui/material/ButtonBase';
+import Chip from '@mui/material/Chip';
 import Divider from '@mui/material/Divider';
 import ListItemIcon from '@mui/material/ListItemIcon';
 import ListItemText from '@mui/material/ListItemText';
@@ -17,6 +18,7 @@ import Typography from '@mui/material/Typography';
 
 // project imports
 import useAuth from 'hooks/useAuth';
+import { useMe } from 'api/modelOptions';
 
 // assets
 import LogoutOutlined from '@ant-design/icons/LogoutOutlined';
@@ -30,9 +32,13 @@ const avatarSx = { bgcolor: 'primary.lighter', color: 'primary.main', fontWeight
  * Who is signed in, and the way out. A Popover holding a MenuList (rather than a Menu)
  * so the name and email can sit above the actions without being announced as menu
  * items; the MenuList still gives arrow-key movement and focus on open.
+ *
+ * A Model manager (GET /api/me, role) sees a small chip next to the email.
  */
 export default function Profile() {
   const { user, signOut } = useAuth();
+  const { data: me } = useMe(user?.uid);
+  const isModelManager = me?.role === 'model_manager';
   const navigate = useNavigate();
   const [anchorEl, setAnchorEl] = useState(null);
   const open = Boolean(anchorEl);
@@ -91,9 +97,18 @@ export default function Profile() {
             <Typography variant="subtitle1" noWrap>
               {user.displayName}
             </Typography>
-            <Typography variant="body2" noWrap sx={{ color: 'text.secondary' }}>
-              {user.email}
-            </Typography>
+            <Stack direction="row" sx={{ gap: 0.75, alignItems: 'center', minWidth: 0 }}>
+              <Typography variant="body2" noWrap sx={{ color: 'text.secondary', minWidth: 0 }}>
+                {user.email}
+              </Typography>
+              {isModelManager && (
+                <Chip
+                  size="small"
+                  label="Model manager"
+                  sx={{ height: 18, fontSize: '0.6875rem', flexShrink: 0, bgcolor: 'primary.lighter', color: 'primary.main' }}
+                />
+              )}
+            </Stack>
           </Box>
         </Stack>
         <Divider />

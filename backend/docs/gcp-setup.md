@@ -155,6 +155,8 @@ gcloud storage buckets get-iam-policy gs://$BUCKET --format="yaml(bindings)"
 Open `backend/deploy/env.cloudrun.yaml` and replace both `REPLACE_ME_PROJECT_ID`
 occurrences with your project id (`echo $PROJECT_ID` prints it). Leave
 `CORS_ORIGINS` alone for now — you'll set it in step 8 once the frontend has a URL.
+Leave `MODEL_MANAGER_EMAILS` empty: real emails stay out of the repository, and
+you set the value on the service after each deploy (end of step 6).
 
 *Why a file and not flags:* the container reads its configuration from environment
 variables — the exact same names as in `.env.example` for local runs. That is what
@@ -219,6 +221,22 @@ Keep that:
 ```bash
 export API_URL=$(gcloud run services describe croplytix-api --region $REGION --format='value(status.url)')
 echo $API_URL
+```
+
+**Set the Model managers again, after every deploy.** `--env-vars-file` replaces
+every variable on the service, so each deploy sets `MODEL_MANAGER_EMAILS` back to
+empty. Set it again (the `^;^` makes `;` the separator, because the value has commas):
+
+```bash
+gcloud run services update croplytix-api --region $REGION \
+  --update-env-vars "^;^MODEL_MANAGER_EMAILS=first@example.org,second@example.org"
+```
+
+The API logs `Model managers: N set` at start-up, or a warning when none is set.
+Check it with a Model manager's sign-in (step 7 shows how to get `$AUTH`):
+
+```bash
+curl -s -H "$AUTH" $API_URL/api/me     # "role": "model_manager"
 ```
 
 **If the build fails with a permissions error** mentioning

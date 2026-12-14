@@ -49,7 +49,7 @@ import numpy as np
 
 from . import corrections, review
 from .db import Repo, utcnow
-from .model_registry import BASE_MODELS, ModelSpec, UnknownModel, resolve
+from .model_registry import MODELS, ModelSpec, UnknownModel, resolve
 from .storage import ObjectStore
 
 log = logging.getLogger("croplytix.process")
@@ -526,7 +526,7 @@ def main(argv: list[str] | None = None) -> int:
     return 0 if ok else 1
 
 
-__all__ = ["BASE_MODELS", "ProcessError", "process_flight", "main"]
+__all__ = ["MODELS", "ProcessError", "process_flight", "main"]
 
 if __name__ == "__main__":
     sys.exit(main())

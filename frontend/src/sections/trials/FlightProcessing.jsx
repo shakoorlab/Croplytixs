@@ -22,6 +22,8 @@ import Typography from '@mui/material/Typography';
 // project imports
 import { apiBlob, apiDownload } from 'api/client';
 import { flightsKey, processFlight } from 'api/trials';
+import { useModelOptions } from 'api/modelOptions';
+import { modelLabelFor, processModelId } from 'sections/trials/modelChoice';
 import { NESTED_PANEL_FRAMED } from 'sections/trials/surfaces';
 import { overlayWindow, plotAt, plotOutlines, plotView, pointInView, windowLabelSpot } from 'sections/trials/overlayGeometry';
 import { MAX_ZOOM } from 'sections/trials/flight-setup/zoomView';
@@ -30,6 +32,7 @@ import { isTextEntry } from 'sections/trials/plotSteps';
 import formatRelative from 'utils/formatRelative';
 
 // assets
+import CheckOutlined from '@ant-design/icons/CheckOutlined';
 import CloseOutlined from '@ant-design/icons/CloseOutlined';
 import DownOutlined from '@ant-design/icons/DownOutlined';
 import DownloadOutlined from '@ant-design/icons/DownloadOutlined';
@@ -50,11 +53,20 @@ const resultsBase = (trialId, flightId) => `${flightsKey(trialId)}/${flightId}/r
  * Ingest starts processing by itself for a flight with a plot grid, so most
  * flights never need the button; it is for a failure, a rerun, and flights
  * uploaded before processing existed.
+ *
+ * Which model: "Process flight" and "Try again" use the flight's own model (or
+ * the default). "Run again" uses the model of the result being viewed, and its
+ * menu picks another. Labels come from GET /api/models when the model is listed,
+ * else from what the result stored.
  */
 export default function FlightProcessing({ trialId, flight, results, versions = [], onVersionChange, onChanged }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [csvMenu, setCsvMenu] = useState(null);
+  const [modelMenu, setModelMenu] = useState(null);
+  // A model picked in the Run again menu, for the version it was picked on.
+  const [picked, setPicked] = useState({ version: null, modelId: null });
+  const { models, defaultModel } = useModelOptions();
 
   const processing = flight.processing;
   const state = processing?.state;
@@ -62,11 +74,11 @@ export default function FlightProcessing({ trialId, flight, results, versions = 
   const ingestReady = flight.ingest?.state === 'complete';
   const working = state === 'queued' || state === 'running';
 
-  const run = async (force = false) => {
+  const run = async (modelId, force = false) => {
     setBusy(true);
     setError(null);
     try {
-      await processFlight(trialId, flight.id, { force });
+      await processFlight(trialId, flight.id, { force, modelId });
       onVersionChange?.(null); // follow the new version when it lands
       await onChanged?.();
     } catch (err) {
@@ -89,6 +101,11 @@ export default function FlightProcessing({ trialId, flight, results, versions = 
       setError(`Couldn’t download the CSV: ${err.message}`);
     }
   };
+
+  const first = processModelId(flight, models, defaultModel);
+  const viewedModelId = results?.model?.id || defaultModel.id;
+  const rerunModelId = picked.version === results?.version && picked.modelId ? picked.modelId : viewedModelId;
+  const rerunLabel = modelLabelFor(rerunModelId, models, rerunModelId === results?.model?.id ? results?.model?.label : '');
 
   let status = null;
   let action = null;
@@ -123,25 +140,63 @@ export default function FlightProcessing({ trialId, flight, results, versions = 
     );
   } else if (!flight.result) {
     status = (
-      <Typography variant="body2" color={state === 'failed' ? 'error.main' : 'text.secondary'}>
-        {state === 'failed' ? processing.error || flight.error || 'Processing failed.' : 'This flight hasn’t been processed yet.'}
-      </Typography>
+      <Stack sx={{ gap: 0.25 }}>
+        <Typography variant="body2" color={state === 'failed' ? 'error.main' : 'text.secondary'}>
+          {state === 'failed' ? processing.error || flight.error || 'Processing failed.' : 'This flight hasn’t been processed yet.'}
+        </Typography>
+        {first.unavailable && (
+          <Typography variant="caption" color="text.secondary">
+            Model {first.unavailable} is no longer offered. {modelLabelFor(first.modelId, models)} is used instead.
+          </Typography>
+        )}
+      </Stack>
     );
     action = (
       <Button
         variant="contained"
         startIcon={state === 'failed' ? <ReloadOutlined /> : <PlayCircleOutlined />}
         disabled={busy}
-        onClick={() => run()}
+        onClick={() => run(first.modelId)}
       >
         {state === 'failed' ? 'Try again' : 'Process flight'}
       </Button>
     );
   } else {
+    // A split button: the main part runs again with the chosen model, the arrow picks another.
     action = (
-      <Button color="secondary" startIcon={<ReloadOutlined />} disabled={busy} onClick={() => run()}>
-        Run again
-      </Button>
+      <>
+        <ButtonGroup color="secondary" disabled={busy}>
+          <Button startIcon={<ReloadOutlined />} onClick={() => run(rerunModelId)} sx={{ whiteSpace: 'nowrap' }}>
+            Run again · {rerunLabel}
+          </Button>
+          <Button
+            aria-label="Choose the model to run with"
+            aria-haspopup="menu"
+            aria-expanded={Boolean(modelMenu)}
+            onClick={(event) => setModelMenu(event.currentTarget)}
+          >
+            <DownOutlined style={{ fontSize: '0.7rem' }} />
+          </Button>
+        </ButtonGroup>
+        <Menu anchorEl={modelMenu} open={Boolean(modelMenu)} onClose={() => setModelMenu(null)}>
+          {models.map((option) => (
+            <MenuItem
+              key={option.id}
+              selected={option.id === rerunModelId}
+              onClick={() => {
+                setModelMenu(null);
+                setPicked({ version: results?.version, modelId: option.id });
+              }}
+              sx={{ gap: 1 }}
+            >
+              <Box component="span" sx={{ width: 14, display: 'inline-flex', fontSize: '0.75rem' }}>
+                {option.id === rerunModelId && <CheckOutlined />}
+              </Box>
+              {option.label}
+            </MenuItem>
+          ))}
+        </Menu>
+      </>
     );
   }
 
@@ -156,7 +211,7 @@ export default function FlightProcessing({ trialId, flight, results, versions = 
               {!isCurrent && ' (not the current version)'}
             </Typography>
             <Typography variant="caption" color="text.secondary">
-              {results.model?.label} · {formatRelative(results.createdAt)}
+              {modelLabelFor(results.model?.id, models, results.model?.label)} · {formatRelative(results.createdAt)}
               {results.field?.factor > 1 && ` · read at ${results.field.gsdCm.toFixed(1)} cm`}
             </Typography>
           </Stack>
@@ -172,7 +227,7 @@ export default function FlightProcessing({ trialId, flight, results, versions = 
           >
             {versions.map((option) => (
               <MenuItem key={option.version} value={option.version}>
-                Version {option.version}
+                Version {option.version} · {modelLabelFor(option.modelId, models, option.modelLabel)}
                 {option.current ? ' · current' : ''}
               </MenuItem>
             ))}

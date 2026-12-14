@@ -162,15 +162,32 @@ def start_processing(flight_id: str, repo: Repo, store: ObjectStore, background:
 
 
 def process_after_ingest(flight_id: str, repo: Repo, store: ObjectStore) -> bool:
-    """Called when ingest has built a flight's COGs: starts processing with the
-    default model if the flight has a plot grid and no run is under way."""
-    from .model_registry import DEFAULT_MODEL_ID
+    """Called when ingest has built a flight's COGs: starts processing if the
+    flight has a plot grid and no run is under way. It uses the model chosen at
+    upload, or the default model when none was chosen. A chosen model that no
+    longer exists fails the run with a clear error: it does not fall back."""
+    from .model_registry import DEFAULT_MODEL_ID, UnknownModel, resolve
 
     flight = repo.get_flight_unscoped(flight_id)
     if not flight or not has_plot_grid(flight):
         return False
     if (flight.get("processing") or {}).get("state") in ("queued", "running"):
         return False
-    queue_processing(flight, repo, DEFAULT_MODEL_ID)
+    model_id = flight.get("modelId") or DEFAULT_MODEL_ID
+    try:
+        resolve(model_id)
+    except UnknownModel:
+        error = f"Model {model_id} is not available."
+        processing = {
+            "state": "failed",
+            "version": (flight.get("resultCount") or 0) + 1,
+            "modelId": model_id,
+            "finishedAt": utcnow(),
+            "error": error,
+        }
+        repo.update_flight(flight_id, {"status": "failed", "error": error, "processing": processing})
+        log.warning("process %s: not started, %s", flight_id, error)
+        return False
+    queue_processing(flight, repo, model_id)
     start_processing(flight_id, repo, store, None)
     return True

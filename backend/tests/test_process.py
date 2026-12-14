@@ -297,3 +297,31 @@ def test_inline_runner_processes_right_after_ingest(repo, store, tmp_path, spec,
 def test_job_entry_point_needs_a_flight_id(monkeypatch):
     monkeypatch.delenv("FLIGHT_ID", raising=False)
     assert process_module.main([]) == 2
+
+
+def test_process_with_global_records_global_v1(client, repo, store, tmp_path, trial, weights, monkeypatch):
+    """POST /process with modelId=Global: the result names Global v1. The test
+    weights stand in for the real file; the id and label are the registry's."""
+    from dataclasses import replace
+
+    from app.auth import account_id_for
+    from app.model_registry import MODELS
+    from tests.conftest import TEST_USER
+
+    sha = hashlib.sha256(weights.read_bytes()).hexdigest()
+    monkeypatch.setattr(process_module, "resolve", lambda model_id: replace(MODELS[model_id], sha256=sha, weights_key="models/test/weights.pt"))
+    process_module._MODELS.clear()
+    monkeypatch.setattr(settings, "PROCESS_RUNNER", "inline")
+    test_spec = replace(MODELS["yam-canopy-global-v1"], sha256=sha, weights_key="models/test/weights.pt")
+    account = account_id_for(TEST_USER.uid)
+    stored_flight(repo, store, tmp_path, test_spec, weights, accountId=account, trialId=trial["id"], trialKey=f"{account}:{trial['id']}")
+
+    r = client.post(f"/api/trials/{trial['id']}/flights/flt_1/process", json={"modelId": "yam-canopy-global-v1"})
+    assert r.status_code == 202, r.text
+
+    flight = repo.get_flight_unscoped("flt_1")
+    assert flight["status"] == "complete", flight.get("error")
+    assert flight["result"]["modelId"] == "yam-canopy-global-v1" and flight["result"]["modelLabel"] == "Global v1"
+    doc = repo.list_results("flt_1")[0]
+    assert doc["model"]["id"] == "yam-canopy-global-v1" and doc["model"]["label"] == "Global v1"
+    assert doc["model"]["family"] == "global" and doc["model"]["parent"] == "yam-canopy-unet-v1"

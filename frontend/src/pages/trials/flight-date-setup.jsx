@@ -29,6 +29,7 @@ import { readShapefile } from 'sections/trials/flight-setup/geo/readShapefile';
 import { gridCoverage, toOverviewPlots } from 'sections/trials/flight-setup/geo/toOverviewPlots';
 import { EMPTY_MAPPING, guessMapping, identifyPlots, uploadMapping } from 'sections/trials/flight-setup/plotIdentity';
 import { compareFieldMap } from 'sections/trials/flight-setup/fieldMap';
+import { useModelOptions } from 'api/modelOptions';
 
 // assets
 import PictureOutlined from '@ant-design/icons/PictureOutlined';
@@ -71,6 +72,11 @@ export default function FlightDateSetup() {
   // the Flights table, where the upload's progress shows.
   const [running, setRunning] = useState(false);
   const [submitError, setSubmitError] = useState(null);
+
+  // The model processing starts with after ingest. The default until the user picks another.
+  const { models, defaultModel, error: modelsError } = useModelOptions();
+  const [modelId, setModelId] = useState(null);
+  const model = models.find((option) => option.id === modelId) || defaultModel;
 
   const hasGrid = Boolean(ortho && shapefile);
 
@@ -286,6 +292,8 @@ export default function FlightDateSetup() {
       source: 'ortho',
       capture: config.capture,
       captureLabel: captureOption?.label,
+      modelId: model.id,
+      modelLabel: model.label, // for display only: the API takes the label from its registry
       plots: plotCount,
       offset,
       insetCm,
@@ -321,6 +329,10 @@ export default function FlightDateSetup() {
         inputsStaged={Boolean(ortho)}
         actualBands={ortho?.colourBandCount}
         uploadSummary={uploadSummary}
+        models={models}
+        model={model}
+        modelsUnavailable={Boolean(modelsError)}
+        onModelChange={setModelId}
         onUpload={handleUpload}
         onOverrideGsd={() => {
           // opens a dialog collecting altitude + sensor + focal length

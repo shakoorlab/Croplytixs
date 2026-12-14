@@ -1,15 +1,18 @@
 """
 The models a flight can be processed with.
 
-For now that is the Base model alone: the lab's yam canopy U-Net from the model
-handoff. Its weights live in the bucket (they are the lab's and stay out of this
-public repository); the runbook's step 12 uploads them. The SHA-256 pins the
-exact file, so a result always names the weights that made it, and a job
-refuses a file that isn't them.
+Two families:
+ - Base: the lab's yam canopy U-Net from the model handoff. It never changes.
+ - Global: the shared model. Global v1 is a copy of Base v1; later versions
+   improve from approved plots.
 
-The design's Private and Global models (per account, or shared and gated) will
-be Firestore records with the same fields; this module is where a run looks a
-model up, so that change stays here.
+The weights live in the bucket (they are the lab's and stay out of this public
+repository); the runbook's step 12 uploads them. The SHA-256 pins the exact
+file, so a result always names the weights that made it, and a job refuses a
+file that isn't them. Global v1 uses the same file as Base v1.
+
+This module is where a run looks a model up. Stage 2 adds Global versions kept
+in Firestore here, with the same fields.
 """
 
 from __future__ import annotations
@@ -30,31 +33,55 @@ class ModelSpec:
     bands: str
     trained_on: str
     scores: dict = field(default_factory=dict)
+    family: str = "base"  # base | global
+    number: int = 1  # the version number within the family: "Global v3" is 3
+    crop: str = "yam"
+    visibility: str = "shared"
+    parent: str | None = None  # the model id this one was made from
+    state: str = "active"  # active | archived: an archived model is not offered, but old results still name it
 
     def record(self) -> dict:
         """What a result stores about the model that made it."""
         return {k: v for k, v in asdict(self).items() if k != "weights_key"}
 
 
-BASE_MODELS: dict[str, ModelSpec] = {
-    spec.id: spec
-    for spec in [
-        ModelSpec(
-            id="yam-canopy-unet-v1",
-            version="1",
-            label="Yam canopy U-Net · v1",
-            scope="base",
-            architecture="U-Net, ResNet34 encoder (segmentation_models_pytorch 0.5), RGB in, canopy out",
-            weights_key="models/base/yam-canopy-unet-v1/unet_canopy_full.pt",
-            sha256="416dfd6c05ffba5e9383d7810df580a6c39aae014877990b5540d6a7c37a5043",
-            gsd_cm=2.3,
-            bands="RGB",
-            trained_on="75 hand-labelled Roujol A yam plots, flown 12 Dec 2024 at 12 m (2.3 cm)",
-            scores={"iou": 0.68, "dice": 0.79, "coverMaePoints": 5.7, "r2": 0.91, "method": "5-fold cross-validation, out of fold"},
-        )
-    ]
-}
-DEFAULT_MODEL_ID = "yam-canopy-unet-v1"
+_BASE_V1 = ModelSpec(
+    id="yam-canopy-unet-v1",
+    version="1",
+    label="Base v1",
+    scope="base",
+    architecture="U-Net, ResNet34 encoder (segmentation_models_pytorch 0.5), RGB in, canopy out",
+    weights_key="models/base/yam-canopy-unet-v1/unet_canopy_full.pt",
+    sha256="416dfd6c05ffba5e9383d7810df580a6c39aae014877990b5540d6a7c37a5043",
+    gsd_cm=2.3,
+    bands="RGB",
+    trained_on="75 hand-labelled Roujol A yam plots, flown 12 Dec 2024 at 12 m (2.3 cm)",
+    scores={"iou": 0.68, "dice": 0.79, "coverMaePoints": 5.7, "r2": 0.91, "method": "5-fold cross-validation, out of fold"},
+    family="base",
+    number=1,
+    parent=None,
+)
+
+_GLOBAL_V1 = ModelSpec(
+    id="yam-canopy-global-v1",
+    version="1",
+    label="Global v1",
+    scope="global",
+    architecture=_BASE_V1.architecture,
+    weights_key=_BASE_V1.weights_key,
+    sha256=_BASE_V1.sha256,
+    gsd_cm=_BASE_V1.gsd_cm,
+    bands=_BASE_V1.bands,
+    trained_on="Copy of Base v1. Improves from approved plots.",
+    scores=dict(_BASE_V1.scores),
+    family="global",
+    number=1,
+    parent=_BASE_V1.id,
+)
+
+# Base first, then Global: the order the picker lists them in.
+MODELS: dict[str, ModelSpec] = {spec.id: spec for spec in [_BASE_V1, _GLOBAL_V1]}
+DEFAULT_MODEL_ID = _BASE_V1.id
 
 
 class UnknownModel(LookupError):
@@ -62,7 +89,17 @@ class UnknownModel(LookupError):
 
 
 def resolve(model_id: str | None) -> ModelSpec:
-    spec = BASE_MODELS.get(model_id or DEFAULT_MODEL_ID)
+    """The model with this id, or the default with none. Any known model,
+    active or archived: an archived model is no longer offered (GET /api/models
+    lists active ones only), but it stays usable so old results can be read
+    and rerun. Stage 2 adds the Firestore-backed Global versions here."""
+    spec = MODELS.get(model_id or DEFAULT_MODEL_ID)
     if spec is None:
-        raise UnknownModel(f"No model '{model_id}'. Available: {', '.join(BASE_MODELS)}.")
+        raise UnknownModel(f"Model {model_id} is not available.")
     return spec
+
+
+def active_models() -> list[ModelSpec]:
+    """The models a flight can be processed with now, Base first, then Global."""
+    order = {"base": 0, "global": 1}
+    return sorted((s for s in MODELS.values() if s.state == "active"), key=lambda s: (order.get(s.family, 9), s.number))

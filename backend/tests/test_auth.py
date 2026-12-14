@@ -21,6 +21,7 @@ from fastapi.routing import APIRoute
 
 from app.auth import GoogleTokenVerifier, TokenExpired, TokenInvalid, VerifierUnavailable, current_user
 from app.main import app
+from app.settings import settings
 from tests.tokens import DROP, KID, OTHER_KEY, PROJECT, PUBLIC_KEY, ago, ahead, claims, mint
 
 
@@ -109,7 +110,7 @@ def bearer(token: str) -> dict:
 def test_signed_in_request_knows_who_you_are(browser):
     r = browser.get("/api/me", headers=bearer(mint()))
     assert r.status_code == 200, r.text
-    assert r.json() == {"uid": "uid-jake", "email": "jake@example.com"}
+    assert r.json() == {"uid": "uid-jake", "email": "jake@example.com", "role": "member"}
 
 
 NO_USABLE_TOKEN = {
@@ -185,3 +186,84 @@ def test_every_api_route_requires_sign_in():
     assert routes, "no /api routes found"
     unguarded = [f"{sorted(r.methods)} {r.path}" for r in routes if not _runs(r.dependant, current_user)]
     assert not unguarded, f"reachable without signing in: {unguarded}"
+
+
+# ---- roles -------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "emails, role",
+    [
+        ("jake@example.com", "model_manager"),
+        ("  Someone@Example.org , JAKE@Example.com ", "model_manager"),
+        ("someone@example.org", "member"),
+        ("", "member"),
+    ],
+)
+def test_role_comes_from_model_manager_emails(browser, monkeypatch, emails, role):
+    monkeypatch.setattr(settings, "MODEL_MANAGER_EMAILS", emails)
+    r = browser.get("/api/me", headers=bearer(mint()))
+    assert r.status_code == 200, r.text
+    assert r.json()["role"] == role
+
+
+def test_an_email_with_spaces_and_capitals_in_the_token_still_matches(browser, monkeypatch):
+    monkeypatch.setattr(settings, "MODEL_MANAGER_EMAILS", "jake@example.com")
+    r = browser.get("/api/me", headers=bearer(mint(email=" Jake@Example.COM ")))
+    assert r.json()["role"] == "model_manager"
+
+
+@pytest.fixture
+def manager_only_app():
+    """A test-only app with one route behind require_model_manager. `calls`
+    counts how often the handler ran, to show a refused request changed nothing."""
+    from fastapi import Depends, FastAPI
+    from fastapi.testclient import TestClient
+
+    from app import auth
+
+    test_app = FastAPI()
+    calls = []
+
+    @test_app.post("/managed")
+    def managed(user: auth.User = Depends(auth.require_model_manager)):
+        calls.append(user.uid)
+        return {"ok": True}
+
+    def as_role(role: str) -> TestClient:
+        test_app.dependency_overrides[auth.current_user] = lambda: auth.User(uid="uid-x", email="x@example.com", role=role)
+        return TestClient(test_app)
+
+    return as_role, calls
+
+
+def test_require_model_manager_refuses_a_member(manager_only_app):
+    as_role, calls = manager_only_app
+    r = as_role("member").post("/managed")
+    assert r.status_code == 403
+    assert r.json()["detail"] == "Only a Model manager can do this."
+    assert calls == []
+
+
+def test_require_model_manager_lets_a_model_manager_in(manager_only_app):
+    as_role, calls = manager_only_app
+    r = as_role("model_manager").post("/managed")
+    assert r.status_code == 200
+    assert calls == ["uid-x"]
+
+
+def test_startup_logs_how_many_model_managers_are_set_but_not_who(monkeypatch, caplog):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(settings, "MODEL_MANAGER_EMAILS", "a@example.org, b@example.org")
+    with caplog.at_level("INFO", logger="croplytix.auth"), TestClient(app):
+        pass
+    assert "Model managers: 2 set" in caplog.text
+    assert "a@example.org" not in caplog.text
+
+
+def test_startup_warns_when_no_model_manager_is_set(monkeypatch, caplog):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(settings, "MODEL_MANAGER_EMAILS", " ")
+    with caplog.at_level("INFO", logger="croplytix.auth"), TestClient(app):
+        pass
+    assert "No Model manager set (MODEL_MANAGER_EMAILS is empty)" in caplog.text
