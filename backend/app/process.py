@@ -504,11 +504,29 @@ def _software() -> dict:
 # the Cloud Run job's entry point
 # ---------------------------------------------------------------------------
 def main(argv: list[str] | None = None) -> int:
-    """`python -m app.process <flight_id>`, or FLIGHT_ID in the environment."""
+    """`python -m app.process <flight_id>`, or FLIGHT_ID in the environment.
+
+    TASK in the environment says what to do; "process" when it is not set.
+    TASK=labels builds the label set LABELSET_ID (app/labelsets.py)."""
     from .deps import get_repo, get_store
     from .settings import settings
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    task = os.environ.get("TASK") or "process"
+    if task == "labels":
+        set_id = os.environ.get("LABELSET_ID")
+        if not set_id:
+            print("TASK=labels needs LABELSET_ID", file=sys.stderr)
+            return 2
+        from .labelsets import build_label_set
+
+        outcome = build_label_set(set_id, get_repo(), get_store(), source_dir=settings.INGEST_SOURCE_DIR)
+        ok = outcome.get("status") == "complete"
+        log.info("label set %s: %s", set_id, "complete" if ok else outcome.get("error"))
+        return 0 if ok else 1
+    if task != "process":
+        print(f"Unknown TASK '{task}'. Use process or labels.", file=sys.stderr)
+        return 2
     args = sys.argv[1:] if argv is None else argv
     flight_id = args[0] if args else os.environ.get("FLIGHT_ID")
     if not flight_id:

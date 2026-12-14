@@ -53,9 +53,10 @@ def _cloud_session():
     return AuthorizedSession(credentials), project
 
 
-def run_cloud_job(flight_id: str, session=None, project: str | None = None, job: str | None = None) -> str:
+def run_cloud_job(flight_id: str | None, session=None, project: str | None = None, job: str | None = None, env: dict[str, str] | None = None) -> str:
     """Starts one execution of a job (the ingest job unless `job` says otherwise)
-    with FLIGHT_ID set. Returns the operation name."""
+    with FLIGHT_ID set, and any `env` besides (the label-set task sends TASK
+    and LABELSET_ID, and no flight). Returns the operation name."""
     job = job or settings.INGEST_JOB
     if not settings.INGEST_REGION:
         raise JobStartError("Running jobs on Cloud Run needs INGEST_REGION (the jobs' region).")
@@ -63,7 +64,9 @@ def run_cloud_job(flight_id: str, session=None, project: str | None = None, job:
         session, adc_project = _cloud_session()
         project = project or settings.GCP_PROJECT or adc_project
     url = f"{RUN_API}/projects/{project}/locations/{settings.INGEST_REGION}/jobs/{job}:run"
-    body = {"overrides": {"containerOverrides": [{"env": [{"name": "FLIGHT_ID", "value": flight_id}]}]}}
+    variables = [{"name": "FLIGHT_ID", "value": flight_id}] if flight_id else []
+    variables += [{"name": name, "value": value} for name, value in (env or {}).items()]
+    body = {"overrides": {"containerOverrides": [{"env": variables}]}}
     response = session.post(url, json=body, timeout=20)
     if response.status_code >= 400:
         try:
@@ -191,3 +194,32 @@ def process_after_ingest(flight_id: str, repo: Repo, store: ObjectStore) -> bool
     queue_processing(flight, repo, model_id)
     start_processing(flight_id, repo, store, None)
     return True
+
+
+# ---------------------------------------------------------------------------
+# label sets
+# ---------------------------------------------------------------------------
+def start_label_set(set_id: str, repo: Repo, store: ObjectStore, background: BackgroundTasks | None) -> dict:
+    """Starts building a label set already recorded as queued (app/labelsets.py),
+    where processing runs (PROCESS_RUNNER): inline in this process, as an
+    execution of PROCESS_JOB with TASK=labels, or not at all (off). Returns the
+    record's fields as they stand when the call returns."""
+    if settings.PROCESS_RUNNER == "off":
+        return {}
+    if settings.PROCESS_RUNNER == "inline":
+        from .labelsets import build_label_set
+
+        if background is None:
+            build_label_set(set_id, repo, store)
+        else:
+            background.add_task(build_label_set, set_id, repo, store)
+        return {}
+    try:
+        operation = run_cloud_job(None, job=settings.PROCESS_JOB, env={"TASK": "labels", "LABELSET_ID": set_id})
+        log.info("label set %s: started %s", set_id, operation)
+        return {}
+    except Exception as exc:
+        log.exception("label set %s: could not start the job", set_id)
+        fields = {"status": "failed", "finishedAt": utcnow(), "error": f"Could not start the label-set job: {exc}"}
+        repo.update_label_set(set_id, fields)
+        return fields

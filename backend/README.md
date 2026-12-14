@@ -86,6 +86,10 @@ the end of `docs/gcp-setup.md` (Application Default Credentials).
 | GET | `/api/trials/{trial_id}/flights/{flight_id}/results/overlay` | the result's field picture (WebP) |
 | GET | `/api/trials/{trial_id}/flights/{flight_id}/map` | short-lived signed links to the viewing COG and a result's assignment raster (`?version=n`), read by the browser with Range requests |
 | GET | `/api/models` | the models a flight can be processed with |
+| GET / POST | `/api/trials/{trial_id}/label-sets` | list (newest first) / make a label set of confirmed plots in the lab's training format: `{kind: export or submission, flightIds, permission}` (app/labelsets.py). A submission needs `permission: true` and a yam trial; 409 when its plots were already submitted |
+| GET | `/api/trials/{trial_id}/label-sets/preview` | what a set would hold, without building it (`?kind=&flightIds=a,b`); for a submission also new, changed and alreadySubmitted |
+| GET | `/api/trials/{trial_id}/label-sets/{set_id}` | one label set: status (queued, running, complete or failed), counts, error |
+| GET | `/api/trials/{trial_id}/label-sets/{set_id}/download` | a signed link to the set's labels.zip, good for 15 minutes; 409 until the set is complete |
 | PUT / DELETE | `/api/local-uploads/{session_id}` | local runs only: stands in for Cloud Storage's upload sessions |
 | GET / HEAD | `/api/local-objects/{token}` | local runs only: stands in for Cloud Storage's signed URLs (Range requests included) |
 

@@ -269,6 +269,15 @@ def test_cloudrun_runner_starts_the_job_with_the_flight_id(monkeypatch):
     assert body == {"overrides": {"containerOverrides": [{"env": [{"name": "FLIGHT_ID", "value": "flt_9"}]}]}}
 
 
+def test_cloud_job_sends_extra_env_and_no_flight_when_there_is_none(monkeypatch):
+    monkeypatch.setattr(settings, "INGEST_REGION", "us-central1")
+    session = FakeSession()
+    jobs.run_cloud_job(None, session=session, project="proj", job="croplytix-process", env={"TASK": "labels", "LABELSET_ID": "ls_1"})
+    url, body = session.calls[0]
+    assert url.endswith("/jobs/croplytix-process:run")
+    assert body == {"overrides": {"containerOverrides": [{"env": [{"name": "TASK", "value": "labels"}, {"name": "LABELSET_ID", "value": "ls_1"}]}]}}
+
+
 def test_cloudrun_refusal_is_recorded_on_the_flight(client, trial, tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "INGEST_RUNNER", "cloudrun")
     monkeypatch.setattr(settings, "INGEST_REGION", "us-central1")

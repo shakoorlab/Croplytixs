@@ -258,6 +258,17 @@ class ProcessRequest(BaseModel):
     modelId: str | None = None  # the default model when left out (app/model_registry.py)
 
 
+class LabelSetCreate(BaseModel):
+    """POST /trials/{id}/label-sets (app/labelsets.py). A submission needs
+    `permission` true: the user agrees the plots may train the Global model."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["export", "submission"]
+    flightIds: list[str] = Field(min_length=1, max_length=200)
+    permission: bool | None = None
+
+
 class DecisionRequest(BaseModel):
     """A person's call on a plot's measurement (app/review.py)."""
 
