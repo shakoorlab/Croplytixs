@@ -62,7 +62,7 @@ def test_process_says_what_is_missing(client, repo, trial, shapefile, ingest_sta
 def test_process_rejects_an_unknown_model(client, repo, trial):
     flight = ready(client, repo, trial)
     r = client.post(path(trial, flight, "/process"), json={"modelId": "canopy-seg-ms12-v2.1"})
-    assert r.status_code == 422 and "yam-canopy-unet-v1" in r.json()["detail"]
+    assert r.status_code == 422 and r.json()["detail"] == "Model canopy-seg-ms12-v2.1 is not available."
 
 
 def test_a_refused_job_start_is_recorded_on_the_flight(client, repo, trial, monkeypatch):
@@ -242,7 +242,7 @@ def test_another_accounts_results_are_not_found(client, repo, store, trial):
 
 def test_the_models_list_names_the_default(client):
     models = client.get("/api/models").json()
-    assert [m["id"] for m in models] == ["yam-canopy-unet-v1"]
+    assert [m["id"] for m in models] == ["yam-canopy-unet-v1", "yam-canopy-global-v1"]
     assert models[0]["default"] is True and models[0]["gsd_cm"] == 2.3 and "weights_key" not in models[0]
 
 

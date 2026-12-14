@@ -13,7 +13,7 @@ This module turns that header into a `User` — or refuses the request:
     token not genuine, or not for us       → 401
     token genuine but expired              → 401 that says so (the browser refreshes and retries)
     Google's public keys unreachable       → 503 (our outage, not the caller's fault)
-    all good                               → User(uid, email)
+    all good                               → User(uid, email, role)
 
 `current_account` then says which account the request acts for. Every trial,
 flight and file belongs to one account, and the API only ever shows a caller
@@ -78,10 +78,13 @@ Claims = dict[str, Any]
 
 @dataclass(frozen=True)
 class User:
-    """Who the API is acting for. `uid` is the stable identity; an email can change."""
+    """Who the API is acting for. `uid` is the stable identity; an email can change.
+
+    `role` is "model_manager" for an email in MODEL_MANAGER_EMAILS, else "member"."""
 
     uid: str
     email: str | None = None
+    role: str = "member"
 
 
 # ---- what a verifier can say besides "genuine" ---------------------------------
@@ -218,7 +221,26 @@ def current_user(
             detail="Sign-in can't be checked right now. Try again in a moment.",
             headers={"Retry-After": "5"},
         ) from None
-    return User(uid=claims["sub"], email=claims.get("email"))
+    email = claims.get("email")
+    return User(uid=claims["sub"], email=email, role=role_for(email))
+
+
+MODEL_MANAGER = "model_manager"
+
+
+def role_for(email: str | None) -> str:
+    """The role an email has: a Model manager when it is in MODEL_MANAGER_EMAILS
+    (trimmed, any case), else a member."""
+    if email and email.strip().lower() in settings.model_manager_emails():
+        return MODEL_MANAGER
+    return "member"
+
+
+def require_model_manager(user: User = Depends(current_user)) -> User:
+    """For routes only a Model manager may use: the User, or 403."""
+    if user.role != MODEL_MANAGER:
+        raise HTTPException(status_code=403, detail="Only a Model manager can do this.")
+    return user
 
 
 def _unauthorized(detail: str) -> HTTPException:

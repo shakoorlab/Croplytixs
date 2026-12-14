@@ -28,6 +28,12 @@ async def lifespan(app: FastAPI):
     # AUTH_PROJECT_ID fails to start (Cloud Run keeps serving the old one)
     # instead of starting fine and refusing every request.
     get_verifier()
+    # The count only: the emails themselves stay out of the logs.
+    managers = len(settings.model_manager_emails())
+    if managers:
+        logging.getLogger("croplytix.auth").info("Model managers: %d set", managers)
+    else:
+        logging.getLogger("croplytix.auth").warning("No Model manager set (MODEL_MANAGER_EMAILS is empty)")
     yield
 
 

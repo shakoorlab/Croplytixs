@@ -276,9 +276,17 @@ def create_flight(
     repo: Repo = Depends(get_repo),
     store: ObjectStore = Depends(get_store),
 ):
-    """Records the flight and opens one upload session per file."""
+    """Records the flight and opens one upload session per file. A chosen
+    model must exist (422 otherwise); its label comes from the registry, not
+    from the browser."""
     _require_trial(account, trial_id, repo)
     planned = _plan_files(body.files)
+    spec = None
+    if body.meta.modelId:
+        try:
+            spec = resolve(body.meta.modelId)
+        except UnknownModel as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     fid = new_flight_id()
     prefix = f"accounts/{account}/trials/{trial_id}/flights/{fid}"
@@ -289,6 +297,8 @@ def create_flight(
     uploads = _open_sessions(store, files, request.headers.get("origin"))
 
     meta = {k: v for k, v in body.meta.model_dump().items() if k not in SERVER_FIELDS}
+    meta["modelId"] = spec.id if spec else None
+    meta["modelLabel"] = spec.label if spec else None
     doc = {
         **meta,
         "id": fid,
@@ -297,7 +307,7 @@ def create_flight(
         "trialKey": trial_key(account, trial_id),
         "storagePrefix": prefix,
         # what the runs table shows in its Model column; None until a model is chosen
-        "model": body.meta.modelLabel or body.meta.modelId,
+        "model": spec.label if spec else None,
         "status": "awaiting_upload",
         "progress": 0,
         "flagged": None,
