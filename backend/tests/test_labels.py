@@ -85,10 +85,20 @@ def test_unique_stem_numbers_repeats():
 
 
 def test_split_is_about_one_in_five_and_stable():
-    tests = sum(labels.split_of("Godet", "2026-08-20", str(n)) == "test" for n in range(1000))
+    tests = sum(labels.split_of("Godet", "godet-yam-2026", str(n)) == "test" for n in range(1000))
     assert 150 <= tests <= 250
-    assert labels.split_of(" GODET ", "2026-08-20", "7") == labels.split_of("godet", "2026-08-20", "7")
-    assert labels.split_of("Godet", "2026-08-20", "7") in ("test", "train")
+    assert labels.split_of(" GODET ", "godet-yam-2026", "7") == labels.split_of("godet", "godet-yam-2026", "7")
+    assert labels.split_of("Godet", "godet-yam-2026", "7") in ("test", "train")
+
+
+def test_split_follows_the_trial_not_the_date():
+    import hashlib
+
+    key = "godet|godet-yam-2026|7"
+    expected = "test" if int(hashlib.sha256(key.encode()).hexdigest()[:8], 16) % 100 < 20 else "train"
+    assert labels.split_of("Godet", "godet-yam-2026", "7") == expected
+    # Another trial at the same site is another draw: over many plots, some differ.
+    assert any(labels.split_of("Godet", "a", str(n)) != labels.split_of("Godet", "b", str(n)) for n in range(50))
 
 
 # ---- fingerprints ---------------------------------------------------------------

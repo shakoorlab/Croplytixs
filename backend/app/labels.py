@@ -150,10 +150,14 @@ def unique_stem(name: str, taken: set[str]) -> str:
     return candidate
 
 
-def split_of(site: str, date: str, plot_id: str) -> str:
+def split_of(site: str, trial_id: str, plot_id: str) -> str:
     """"test" for about one plot in five, "train" for the rest. Decided by the
-    plot alone (site, date, plot id), so a plot keeps its split in every set."""
-    key = f"{(site or '').strip().lower()}|{date}|{plot_id}"
+    plot alone (site, trial, plot id), so a plot keeps its split in every set.
+
+    The date is not part of the key, so a plot is in the same group on every
+    flight of its trial. The same plant on two dates must not be in both train
+    and test, or the per-site check (app/training/score.py) is too optimistic."""
+    key = f"{(site or '').strip().lower()}|{trial_id}|{plot_id}"
     number = int(hashlib.sha256(key.encode()).hexdigest()[:8], 16)
     return "test" if number % 100 < TEST_PERCENT else "train"
 

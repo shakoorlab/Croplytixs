@@ -99,6 +99,16 @@ def resolve(model_id: str | None) -> ModelSpec:
     return spec
 
 
+def current_global() -> ModelSpec:
+    """The Global model a training run starts from: the active Global with the
+    highest number. Today that is Global v1, from code. Task 2.2 adds the Global
+    versions kept in Firestore here."""
+    globals_ = [s for s in MODELS.values() if s.family == "global" and s.state == "active"]
+    if not globals_:
+        raise UnknownModel("There is no active Global model.")
+    return max(globals_, key=lambda s: s.number)
+
+
 def active_models() -> list[ModelSpec]:
     """The models a flight can be processed with now, Base first, then Global."""
     order = {"base": 0, "global": 1}

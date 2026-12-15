@@ -278,6 +278,15 @@ class DenyRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
+class ModelRunCreate(BaseModel):
+    """POST /model-runs (app/training): starts a training run. `note` is the
+    Model manager's own reminder of why; it changes nothing in the run."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    note: str | None = Field(default=None, max_length=500)
+
+
 class DecisionRequest(BaseModel):
     """A person's call on a plot's measurement (app/review.py)."""
 

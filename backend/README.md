@@ -94,6 +94,9 @@ the end of `docs/gcp-setup.md` (Application Default Credentials).
 | GET | `/api/model-requests/{set_id}/download` | Model manager only: a signed link to a submission's labels.zip, good for 15 minutes; 409 until it is complete |
 | POST | `/api/model-requests/{set_id}/approve` | Model manager only: approve a complete, pending submission |
 | POST | `/api/model-requests/{set_id}/deny` | Model manager only: deny a pending submission, `{reason}` (1 to 500 characters); the member sees the reason |
+| POST | `/api/model-runs` | Model manager only: start a training run of the Global model on approved submissions, `{note?}` (app/training). 409 while a run is queued or running; 422 when no approved plot can train. Nothing here makes a model active |
+| GET | `/api/model-runs` | Model manager only: every training run, newest first |
+| GET | `/api/model-runs/{run_id}` | Model manager only: one run: status (queued, running, scoring, complete or failed), parent, settings, counts, progress, candidate, report, error |
 | PUT / DELETE | `/api/local-uploads/{session_id}` | local runs only: stands in for Cloud Storage's upload sessions |
 | GET / HEAD | `/api/local-objects/{token}` | local runs only: stands in for Cloud Storage's signed URLs (Range requests included) |
 

@@ -20,6 +20,7 @@ Firestore layout
     corrections/{flightId}:{plotId}  a reviewer's brush strokes on a plot (app/corrections.py)
     rosters/{accountId}:{trialId}  the trial's field map (plot roster), if it has one
     labelSets/{setId}              a label set: an export, or a submission to Global (app/labelsets.py)
+    trainingRuns/{runId}           a run that trains a candidate Global model (app/training)
 
 The field map is not on the trial document: the trials list reads every trial
 document, and a field map can hold 10,000 entries.
@@ -151,6 +152,14 @@ class Repo(Protocol):
     def update_label_set(self, set_id: str, fields: Doc) -> None: ...
     def delete_label_set(self, set_id: str) -> None: ...
 
+    # training runs — not owned by an account: only a Model manager reaches them
+    def create_training_run(self, doc: Doc) -> Doc: ...
+    def get_training_run(self, run_id: str) -> Doc | None: ...
+    def list_training_runs(self) -> list[Doc]:
+        """Every training run, newest first."""
+
+    def update_training_run(self, run_id: str, fields: Doc) -> None: ...
+
     def describe(self) -> str: ...
 
 
@@ -166,6 +175,7 @@ class MemoryRepo:
         self._corrections: dict[str, Doc] = {}
         self._rosters: dict[str, Doc] = {}  # by trial_key
         self._label_sets: dict[str, Doc] = {}
+        self._training_runs: dict[str, Doc] = {}
 
     def create_trial(self, doc: Doc) -> Doc:
         self._trials[trial_key(doc["accountId"], doc["id"])] = dict(doc)
@@ -302,6 +312,21 @@ class MemoryRepo:
     def delete_label_set(self, set_id: str) -> None:
         self._label_sets.pop(set_id, None)
 
+    def create_training_run(self, doc: Doc) -> Doc:
+        self._training_runs[doc["id"]] = copy.deepcopy(doc)
+        return doc
+
+    def get_training_run(self, run_id: str) -> Doc | None:
+        doc = self._training_runs.get(run_id)
+        return copy.deepcopy(doc) if doc else None
+
+    def list_training_runs(self) -> list[Doc]:
+        rows = [copy.deepcopy(d) for d in self._training_runs.values()]
+        return sorted(rows, key=lambda d: d.get("createdAt") or "", reverse=True)
+
+    def update_training_run(self, run_id: str, fields: Doc) -> None:
+        self._training_runs[run_id].update(copy.deepcopy(fields))
+
     def describe(self) -> str:
         return "memory"
 
@@ -317,6 +342,7 @@ class FirestoreRepo:
     CORRECTIONS = "corrections"
     ROSTERS = "rosters"
     LABEL_SETS = "labelSets"
+    TRAINING_RUNS = "trainingRuns"
 
     def __init__(self, project: str | None = None, database: str = "(default)"):
         from google.cloud import firestore
@@ -509,6 +535,24 @@ class FirestoreRepo:
 
     def delete_label_set(self, set_id: str) -> None:
         self._db.collection(self.LABEL_SETS).document(set_id).delete()
+
+    # -- training runs --------------------------------------------------------
+    def create_training_run(self, doc: Doc) -> Doc:
+        self._db.collection(self.TRAINING_RUNS).document(doc["id"]).set(doc)
+        return doc
+
+    def get_training_run(self, run_id: str) -> Doc | None:
+        snap = self._db.collection(self.TRAINING_RUNS).document(run_id).get()
+        return snap.to_dict() if snap.exists else None
+
+    def list_training_runs(self) -> list[Doc]:
+        # No filter at all, sorted here: no index to create. Runs are few (one at
+        # a time, each taking minutes to hours).
+        rows = [s.to_dict() for s in self._db.collection(self.TRAINING_RUNS).stream()]
+        return sorted(rows, key=lambda d: d.get("createdAt") or "", reverse=True)
+
+    def update_training_run(self, run_id: str, fields: Doc) -> None:
+        self._db.collection(self.TRAINING_RUNS).document(run_id).update(fields)
 
     def describe(self) -> str:
         return f"firestore:{self._database}"

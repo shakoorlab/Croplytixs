@@ -36,6 +36,11 @@ def label_set_id() -> str:
     return "ls_" + secrets.token_hex(6)
 
 
+def training_run_id() -> str:
+    """`tr_` and 12 hex characters, like flight ids."""
+    return "tr_" + secrets.token_hex(6)
+
+
 _SAFE_FILENAME = re.compile(r"[^A-Za-z0-9._()-]+")
 
 

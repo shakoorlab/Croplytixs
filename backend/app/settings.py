@@ -110,6 +110,35 @@ class Settings(BaseSettings):
     # so 150 MP is ~6 GB of the job's 8 GiB (about 8 ha at 2.3 cm).
     PROCESS_MAX_MEGAPIXELS: int = 150
 
+    # ---- training the Global model (app/training) ------------------------------
+    # A training run fine-tunes the current Global on approved submissions, then
+    # scores it per site (app/training/score.py). It runs where processing runs
+    # (PROCESS_RUNNER), as the same job with TASK=train.
+    #
+    # Fine-tuning starts from trained weights, not from ImageNet. So the learning
+    # rate is lower and the epochs fewer than the lab script's (1e-3, 150 epochs):
+    # a large step for long wipes out what Base learned.
+    TRAIN_EPOCHS: int = 40  # fixed, no early stopping
+    TRAIN_LR: float = 1e-4
+    TRAIN_BATCH: int = 4
+    # A corrected plot's loss counts this many times an accepted plot's.
+    TRAIN_CORRECTED_WEIGHT: float = 2.0
+    # Accepted plots repeat what the model already said, so they are at most this
+    # share of the plots in each epoch (when there are corrected plots at all).
+    TRAIN_ACCEPTED_MAX_SHARE: float = 0.5
+    # A site counts toward the pass or fail decision only with this many test plots.
+    TRAIN_MIN_TEST_PLOTS: int = 20
+    # The candidate passes if its IoU at each counted site is at least the
+    # current Global's minus this.
+    TRAIN_PASS_TOLERANCE_IOU: float = 0.01
+    # The run's time limit. A run still working 5 minutes past it reads as failed.
+    TRAIN_TIMEOUT_MINUTES: int = 240
+    # Send that limit to Cloud Run with each run (overrides.timeout). Set it to
+    # false if Cloud Run refuses the override, after you set the limit on the job
+    # itself: gcloud run jobs update croplytix-process --task-timeout 4h
+    TRAIN_TIMEOUT_OVERRIDE: bool = True
+    TRAIN_SEED: int = 42
+
     # ---- reading the map files in the browser ---------------------------------
     # How long a signed link to a map file (the viewing COG, a result's
     # assignment raster) works. The browser asks for fresh links before then.

@@ -218,11 +218,11 @@ def selection_counts(selection: FlightSelection, site: str) -> dict:
     """Included by source, skipped by reason, and test against train."""
     counts = empty_counts()
     counts["skipped"].update(selection.skipped)
-    date = selection.flight.get("flightDate") or ""
+    trial_id = selection.flight.get("trialId") or ""
     for plot, source in selection.included:
         counts["included"][source] += 1
         counts["included"]["total"] += 1
-        counts["split"][labels.split_of(site, date, plot["plotId"])] += 1
+        counts["split"][labels.split_of(site, trial_id, plot["plotId"])] += 1
     return counts
 
 
@@ -501,7 +501,7 @@ def _write_flight(
                     col=plot.get("col"),
                     genotype=plot.get("genotype"),
                     labelSource=source,
-                    split=labels.split_of(site, date, plot["plotId"]),
+                    split=labels.split_of(site, trial_id, plot["plotId"]),
                     resultVersion=version,
                     modelId=model_id,
                     accountId=account_id,

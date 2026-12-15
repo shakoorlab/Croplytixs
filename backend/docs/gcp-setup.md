@@ -712,6 +712,33 @@ The same job also builds label sets (app/labelsets.py). The API starts it with
 gcloud run jobs execute croplytix-process --region $REGION --update-env-vars TASK=labels,LABELSET_ID=ls_... --wait
 ```
 
+It also runs training runs of the Global model (app/training). The API starts it
+with `TASK=train` and `RUN_ID`, and asks Cloud Run for a longer time limit for that
+execution only: `TRAIN_TIMEOUT_MINUTES` (240) as `overrides.timeout`. The job's own
+60-minute limit stays for processing and label sets. A run reads the approved
+submissions, copies their chips to `training/snapshots/<runId>/`, fine-tunes the
+current Global on CPU, saves the candidate to
+`models/global/candidates/<runId>/model.pt`, and scores it per site against the
+current Global and Base. It never makes a model active. To run a queued run by hand:
+
+```bash
+gcloud run jobs execute croplytix-process --region $REGION --update-env-vars TASK=train,RUN_ID=tr_... --task-timeout 4h --wait
+```
+
+If Cloud Run refuses the time limit when the API starts a run, the run fails and
+says so. Then set the limit on the job itself, and stop sending it:
+
+```bash
+gcloud run jobs update croplytix-process --region $REGION --task-timeout 4h
+# then set TRAIN_TIMEOUT_OVERRIDE: "false" for the API and start the run again
+```
+
+*What a run costs (an estimate; check it on the first real run):* a training step
+(4 plots) takes 0.3 s on a 10-core laptop. Expect about 2 to 3 times that on the
+job's 4 vCPU, so roughly a minute per epoch for 300 training plots, and 40 epochs in
+about 40 minutes. 4 hours is then enough for about 2,000 training plots. A 40-minute
+run is 9,600 vCPU-seconds of the 240,000 free each month.
+
 Flights uploaded before this step have no result: open one and press **Process
 flight**. A flight with no plot grid can't be processed; the page says so.
 
