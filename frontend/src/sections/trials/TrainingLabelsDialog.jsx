@@ -46,9 +46,9 @@ import formatRelative from 'utils/formatRelative';
 import DownloadOutlined from '@ant-design/icons/DownloadOutlined';
 import CloudUploadOutlined from '@ant-design/icons/CloudUploadOutlined';
 
-const PERMISSION = 'I have permission from my lab or PI to share these plots for training the shared Global model.';
+const PERMISSION = 'Share these plots to help improve the Global model for all users.';
 const PERMISSION_NOTE =
-  'Approved plots help train the shared Global model. Your images and results stay in your account. Withdrawn data leaves future versions, but versions already trained keep it.';
+  'A Model manager reviews each request first. Your images and results stay in your account. Deleting this trial later removes its plots from new Global versions only.';
 
 /** A small coloured chip, the same look as the other status chips. */
 function StateChip({ label, color }) {
@@ -236,7 +236,11 @@ export default function TrainingLabelsDialog({ trial, onClose }) {
                   </Typography>
                 }
               />
-              <Typography variant="caption" color="text.secondary">
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                sx={{ fontSize: '0.6rem', display: 'block', textAlign: 'left', pl: 3.5, maxWidth: 500 }}
+              >
                 {PERMISSION_NOTE}
               </Typography>
               <Button
