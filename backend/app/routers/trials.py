@@ -13,7 +13,7 @@ account, and another account's trial answers 404 like a missing one.
 
 A trial's details can be edited (PATCH; the id never changes), and a trial is
 deleted with all of its flights (DELETE), one flight at a time
-(flights.delete_flight_data).
+(flights.delete_flight_data), and with its label sets (records and files).
 
 A trial can have one field map (plot roster): PUT, GET and DELETE
 /trials/{id}/roster. The browser parses the file (frontend fieldMap.js) and
@@ -28,6 +28,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 
+from .. import labelsets
 from ..auth import User, current_account, current_user
 from ..db import Repo, utcnow
 from ..deps import get_repo, get_store
@@ -149,6 +150,9 @@ def delete_trial(
             f"{count} flight{'' if count == 1 else 's'} in this trial {'is' if count == 1 else 'are'} still being processed. "
             "Wait until they finish, then delete the trial.",
         )
+    sets = repo.list_label_sets(account, trial_id)
+    if any(labelsets.is_busy(s) for s in sets):
+        raise HTTPException(409, "A label set of this trial is still being built. Wait until it finishes, then delete the trial.")
     by = user.email or user.uid
     for flight in flights:
         try:
@@ -161,6 +165,9 @@ def delete_trial(
                 f"could not be removed ({type(exc).__name__}). Try again to finish the delete.",
             ) from exc
         log.info("flight deleted: account=%s trial=%s flight=%s objects=%d by=%s", account, trial_id, flight["id"], removed, by)
+    for record in sets:
+        removed = labelsets.delete_label_set_data(record, repo, store)
+        log.info("label set deleted: account=%s trial=%s set=%s objects=%d by=%s", account, trial_id, record["id"], removed, by)
     repo.delete_roster(account, trial_id)
     repo.delete_trial(account, trial_id)
     log.info("trial deleted: account=%s trial=%s flights=%d by=%s", account, trial_id, len(flights), by)

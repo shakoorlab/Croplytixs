@@ -15,11 +15,13 @@ import PageHeader from 'components/PageHeader';
 import TrialTabs from 'sections/trials/TrialTabs';
 import RunsTable from 'sections/trials/RunsTable';
 import TrialActions from 'sections/trials/TrialActions';
+import TrainingLabelsDialog from 'sections/trials/TrainingLabelsDialog';
 import { apiDownload } from 'api/client';
 import { flightsKey, trialSubtitle, useFlights, useTrial } from 'api/trials';
 
 // assets
 import PlusOutlined from '@ant-design/icons/PlusOutlined';
+import TagsOutlined from '@ant-design/icons/TagsOutlined';
 
 // ==============================|| TRIALS - RUNS ||============================== //
 
@@ -41,6 +43,8 @@ export default function TrialRuns() {
   const flagged = (runs || []).reduce((sum, run) => sum + (run.flagged || 0), 0);
   const uploadedRun = uploaded && runs?.find((run) => run.id === uploaded.id);
   const [downloadError, setDownloadError] = useState(null);
+  // The same dialog as the trial menu's "Training labels" (TrialActions).
+  const [labelsOpen, setLabelsOpen] = useState(false);
 
   // The current version's CIRAD CSV: no version, so the server picks the current one and names the file.
   const downloadCsv = async (run) => {
@@ -102,7 +106,10 @@ export default function TrialRuns() {
           title={trial.name}
           subtitle={trialSubtitle(trial)}
           actions={
-            <Stack direction="row" sx={{ gap: 1, alignItems: 'center' }}>
+            <Stack direction="row" sx={{ gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+              <Button variant="outlined" startIcon={<TagsOutlined />} onClick={() => setLabelsOpen(true)}>
+                Training labels
+              </Button>
               <Button variant="contained" startIcon={<PlusOutlined />} onClick={goToUpload}>
                 Upload imagery
               </Button>
@@ -191,6 +198,7 @@ export default function TrialRuns() {
           )}
         </TrialTabs>
       </Grid>
+      {labelsOpen && <TrainingLabelsDialog trial={trial} onClose={() => setLabelsOpen(false)} />}
     </Grid>
   );
 }

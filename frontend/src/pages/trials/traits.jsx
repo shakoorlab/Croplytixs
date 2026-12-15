@@ -31,7 +31,8 @@ import { NESTED_PANEL, NESTED_PANEL_FRAMED } from 'sections/trials/surfaces';
 import { useTrialResults } from 'api/results';
 import { trialSubtitle } from 'api/trials';
 import { buildTraitSeries, downloadText, traitsToCsv } from 'api/traits';
-import { MODELS } from 'api/models';
+import { useModelOptions } from 'api/modelOptions';
+import { findModel } from 'sections/trials/modelChoice';
 
 // assets
 import DownloadOutlined from '@ant-design/icons/DownloadOutlined';
@@ -69,11 +70,14 @@ export default function TrialTraits() {
     return options;
   }, [dates]);
 
+  // The newest flight's model, by id from GET /api/models, else its stored label.
+  const { models } = useModelOptions();
   const resultSet = useMemo(() => {
-    const model = dates.length ? dates[dates.length - 1].model : null;
-    const registry = MODELS.find((candidate) => candidate.label === model || candidate.version === model);
-    return { label: model || '—', status: registry?.status || 'production' };
-  }, [dates]);
+    const newest = dates.length ? dates[dates.length - 1] : null;
+    const flight = newest ? flights.find((candidate) => candidate.id === newest.flightId) : null;
+    const { label } = findModel(models, flight?.modelId, newest?.model || '');
+    return { label: label || '—' };
+  }, [dates, flights, models]);
 
   const summary = useMemo(() => {
     const complete = flights.filter((flight) => flight.status === 'complete' && flight.results);
@@ -178,7 +182,7 @@ export default function TrialTraits() {
                         </Box>
                         <Chip
                           size="small"
-                          label={`${resultSet.status} · frozen for season`}
+                          label="frozen for season"
                           sx={{ bgcolor: 'success.lighter', color: 'success.main', height: 18, fontSize: '0.65rem' }}
                         />
                       </Stack>

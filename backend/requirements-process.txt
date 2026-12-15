@@ -15,3 +15,7 @@ pandas==3.0.6
 scikit-image==0.26.0
 scipy==1.17.1
 Pillow==12.3.0
+# The lab's training script (2_train_unet_5fold.py) uses it for augmentation.
+# Pinned so a label set's job image matches the trainer. It pulls in
+# opencv-python-headless and does not need torch.
+albumentations==2.0.8

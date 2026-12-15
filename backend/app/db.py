@@ -19,6 +19,7 @@ Firestore layout
     decisions/{flightId}:{plotId}  a person's Accept or Reject on a plot (app/review.py)
     corrections/{flightId}:{plotId}  a reviewer's brush strokes on a plot (app/corrections.py)
     rosters/{accountId}:{trialId}  the trial's field map (plot roster), if it has one
+    labelSets/{setId}              a label set: an export, or a submission to Global (app/labelsets.py)
 
 The field map is not on the trial document: the trials list reads every trial
 document, and a field map can hold 10,000 entries.
@@ -131,6 +132,25 @@ class Repo(Protocol):
     def delete_roster(self, account_id: str, trial_id: str) -> None:
         """Remove the trial's field map; nothing happens when it has none."""
 
+    # label sets — a record carries `id`, `accountId`, `trialId`. The list of
+    # plots in a set is a file in the bucket (files.plotKeys), never on the record.
+    def create_label_set(self, doc: Doc) -> Doc: ...
+    def get_label_set(self, account_id: str, set_id: str) -> Doc | None:
+        """None when the set doesn't exist *or* belongs to another account."""
+
+    def get_label_set_unscoped(self, set_id: str) -> Doc | None:
+        """For the label-set job only: the API hands it the id."""
+
+    def list_label_sets(self, account_id: str, trial_id: str) -> list[Doc]:
+        """The trial's label sets, newest first."""
+
+    def list_submissions(self, review_state: str | None = None) -> list[Doc]:
+        """Submissions of every account, newest first; only those whose
+        review.state is `review_state` when given. For the Model manager."""
+
+    def update_label_set(self, set_id: str, fields: Doc) -> None: ...
+    def delete_label_set(self, set_id: str) -> None: ...
+
     def describe(self) -> str: ...
 
 
@@ -145,6 +165,7 @@ class MemoryRepo:
         self._decisions: dict[str, Doc] = {}
         self._corrections: dict[str, Doc] = {}
         self._rosters: dict[str, Doc] = {}  # by trial_key
+        self._label_sets: dict[str, Doc] = {}
 
     def create_trial(self, doc: Doc) -> Doc:
         self._trials[trial_key(doc["accountId"], doc["id"])] = dict(doc)
@@ -251,6 +272,36 @@ class MemoryRepo:
     def delete_roster(self, account_id: str, trial_id: str) -> None:
         self._rosters.pop(trial_key(account_id, trial_id), None)
 
+    def create_label_set(self, doc: Doc) -> Doc:
+        self._label_sets[doc["id"]] = copy.deepcopy(doc)
+        return doc
+
+    def get_label_set(self, account_id: str, set_id: str) -> Doc | None:
+        doc = self._label_sets.get(set_id)
+        return copy.deepcopy(doc) if doc and doc.get("accountId") == account_id else None
+
+    def get_label_set_unscoped(self, set_id: str) -> Doc | None:
+        doc = self._label_sets.get(set_id)
+        return copy.deepcopy(doc) if doc else None
+
+    def list_label_sets(self, account_id: str, trial_id: str) -> list[Doc]:
+        rows = [copy.deepcopy(d) for d in self._label_sets.values() if d.get("accountId") == account_id and d.get("trialId") == trial_id]
+        return sorted(rows, key=lambda d: d.get("createdAt") or "", reverse=True)
+
+    def list_submissions(self, review_state: str | None = None) -> list[Doc]:
+        rows = [
+            copy.deepcopy(d)
+            for d in self._label_sets.values()
+            if d.get("kind") == "submission" and (review_state is None or (d.get("review") or {}).get("state") == review_state)
+        ]
+        return sorted(rows, key=lambda d: d.get("createdAt") or "", reverse=True)
+
+    def update_label_set(self, set_id: str, fields: Doc) -> None:
+        self._label_sets[set_id].update(copy.deepcopy(fields))
+
+    def delete_label_set(self, set_id: str) -> None:
+        self._label_sets.pop(set_id, None)
+
     def describe(self) -> str:
         return "memory"
 
@@ -265,6 +316,7 @@ class FirestoreRepo:
     DECISIONS = "decisions"
     CORRECTIONS = "corrections"
     ROSTERS = "rosters"
+    LABEL_SETS = "labelSets"
 
     def __init__(self, project: str | None = None, database: str = "(default)"):
         from google.cloud import firestore
@@ -413,6 +465,50 @@ class FirestoreRepo:
 
     def delete_roster(self, account_id: str, trial_id: str) -> None:
         self._db.collection(self.ROSTERS).document(trial_key(account_id, trial_id)).delete()
+
+    # -- label sets -----------------------------------------------------------
+    def create_label_set(self, doc: Doc) -> Doc:
+        self._db.collection(self.LABEL_SETS).document(doc["id"]).set(doc)
+        return doc
+
+    def get_label_set(self, account_id: str, set_id: str) -> Doc | None:
+        doc = self.get_label_set_unscoped(set_id)
+        return doc if doc and doc.get("accountId") == account_id else None
+
+    def get_label_set_unscoped(self, set_id: str) -> Doc | None:
+        snap = self._db.collection(self.LABEL_SETS).document(set_id).get()
+        return snap.to_dict() if snap.exists else None
+
+    def list_label_sets(self, account_id: str, trial_id: str) -> list[Doc]:
+        # Two equality filters only, sorted here: Firestore serves equality
+        # filters from its automatic single-field indexes, while an order_by on
+        # createdAt would need a composite index created by hand first.
+        from google.cloud.firestore_v1 import FieldFilter
+
+        query = (
+            self._db.collection(self.LABEL_SETS)
+            .where(filter=FieldFilter("accountId", "==", account_id))
+            .where(filter=FieldFilter("trialId", "==", trial_id))
+        )
+        rows = [s.to_dict() for s in query.stream()]
+        return sorted(rows, key=lambda d: d.get("createdAt") or "", reverse=True)
+
+    def list_submissions(self, review_state: str | None = None) -> list[Doc]:
+        # Equality filters only, sorted here, for the same reason as
+        # list_label_sets: no composite index to create by hand.
+        from google.cloud.firestore_v1 import FieldFilter
+
+        query = self._db.collection(self.LABEL_SETS).where(filter=FieldFilter("kind", "==", "submission"))
+        if review_state is not None:
+            query = query.where(filter=FieldFilter("review.state", "==", review_state))
+        rows = [s.to_dict() for s in query.stream()]
+        return sorted(rows, key=lambda d: d.get("createdAt") or "", reverse=True)
+
+    def update_label_set(self, set_id: str, fields: Doc) -> None:
+        self._db.collection(self.LABEL_SETS).document(set_id).update(fields)
+
+    def delete_label_set(self, set_id: str) -> None:
+        self._db.collection(self.LABEL_SETS).document(set_id).delete()
 
     def describe(self) -> str:
         return f"firestore:{self._database}"

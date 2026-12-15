@@ -705,6 +705,13 @@ gcloud logging read 'resource.type="cloud_run_job" AND resource.labels.job_name=
   --limit 30 --format='value(textPayload)'
 ```
 
+The same job also builds label sets (app/labelsets.py). The API starts it with
+`TASK=labels` and `LABELSET_ID`, and no FLIGHT_ID. To build a queued set by hand:
+
+```bash
+gcloud run jobs execute croplytix-process --region $REGION --update-env-vars TASK=labels,LABELSET_ID=ls_... --wait
+```
+
 Flights uploaded before this step have no result: open one and press **Process
 flight**. A flight with no plot grid can't be processed; the page says so.
 

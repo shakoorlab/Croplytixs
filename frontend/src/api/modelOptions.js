@@ -1,5 +1,6 @@
 import useSWR from 'swr';
 
+import useAuth from 'hooks/useAuth';
 import { fetcher } from './client';
 import { FALLBACK_MODEL } from 'sections/trials/modelChoice';
 
@@ -28,4 +29,14 @@ export function useModelOptions() {
  */
 export function useMe(uid) {
   return useSWR(uid ? ['/api/me', uid] : null, ([path]) => fetcher(path), opts);
+}
+
+/**
+ * Whether the signed-in user is a Model manager. `isLoading` is true until
+ * the API has said, so a page can wait rather than flash a refusal.
+ */
+export function useIsModelManager() {
+  const { user } = useAuth();
+  const { data: me, error } = useMe(user?.uid);
+  return { isManager: me?.role === 'model_manager', isLoading: Boolean(user) && !me && !error };
 }

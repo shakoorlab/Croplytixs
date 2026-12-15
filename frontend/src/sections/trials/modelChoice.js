@@ -36,3 +36,16 @@ export function processModelId(flight, models = [], defaultModel = null) {
   if (!models.length || models.some((model) => model.id === wanted)) return { modelId: wanted, unavailable: null };
   return { modelId: fallback, unavailable: wanted };
 }
+
+/**
+ * The model a flight or result names: matched by id first, then by the stored
+ * label. `label` is the list's label, else the stored label, else the id.
+ * `model` is null when the list does not have it (an archived model, say).
+ */
+export function findModel(models = [], modelId = null, storedLabel = '') {
+  const model =
+    (modelId && models.find((candidate) => candidate.id === modelId)) ||
+    (storedLabel && models.find((candidate) => candidate.label === storedLabel)) ||
+    null;
+  return { model, label: model?.label || storedLabel || modelId || '' };
+}

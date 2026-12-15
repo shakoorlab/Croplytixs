@@ -16,10 +16,8 @@ const TrialTraits = Loadable(lazy(() => import('pages/trials/traits')));
 
 // render - models (back-of-house)
 const ModelRegistry = Loadable(lazy(() => import('pages/models/registry')));
-const LabelPool = Loadable(lazy(() => import('pages/models/label-pool')));
-const TrainingRuns = Loadable(lazy(() => import('pages/models/training-runs')));
-const TrainingRunDetail = Loadable(lazy(() => import('pages/models/training-run')));
-const Benchmark = Loadable(lazy(() => import('pages/models/benchmark')));
+const ModelRequests = Loadable(lazy(() => import('pages/models/requests')));
+// Label pool, training runs and benchmark are on hold: their pages are kept, not routed.
 
 // ==============================|| MAIN ROUTING ||============================== //
 
@@ -82,20 +80,8 @@ const MainRoutes = {
           element: <ModelRegistry />
         },
         {
-          path: 'labels',
-          element: <LabelPool />
-        },
-        {
-          path: 'runs',
-          element: <TrainingRuns />
-        },
-        {
-          path: 'runs/:runId',
-          element: <TrainingRunDetail />
-        },
-        {
-          path: 'benchmark',
-          element: <Benchmark />
+          path: 'requests',
+          element: <ModelRequests />
         }
       ]
     }

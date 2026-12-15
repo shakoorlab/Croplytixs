@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { FALLBACK_MODEL, modelHelp, modelLabelFor, processModelId } from './modelChoice.js';
+import { FALLBACK_MODEL, findModel, modelHelp, modelLabelFor, processModelId } from './modelChoice.js';
 
 const BASE = { id: 'yam-canopy-unet-v1', label: 'Base v1', family: 'base', default: true };
 const GLOBAL = { id: 'yam-canopy-global-v1', label: 'Global v1', family: 'global', default: false };
@@ -35,4 +35,12 @@ test('a model no longer offered is replaced by the default and named', () => {
 
 test('before the list is read, the flight’s model is sent as it is', () => {
   assert.deepEqual(processModelId({ modelId: 'gone-v9' }, [], BASE), { modelId: 'gone-v9', unavailable: null });
+});
+
+test('findModel matches the id first, then the stored label, else keeps the stored label', () => {
+  assert.deepEqual(findModel(MODELS, GLOBAL.id, 'Something old'), { model: GLOBAL, label: 'Global v1' });
+  assert.deepEqual(findModel(MODELS, null, 'Base v1'), { model: BASE, label: 'Base v1' });
+  assert.deepEqual(findModel(MODELS, 'gone-v9', 'Gone v9'), { model: null, label: 'Gone v9' });
+  assert.deepEqual(findModel(MODELS, 'gone-v9'), { model: null, label: 'gone-v9' });
+  assert.deepEqual(findModel([], null, ''), { model: null, label: '' });
 });

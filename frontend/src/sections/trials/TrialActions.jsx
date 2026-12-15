@@ -13,24 +13,26 @@ import MenuItem from '@mui/material/MenuItem';
 import { deleteRoster, deleteTrial, putRoster, rosterKey, trialKey, trialsKey, updateTrial, useRoster } from 'api/trials';
 import NewTrialDialog from './NewTrialDialog';
 import DeleteDialog from './DeleteDialog';
+import TrainingLabelsDialog from './TrainingLabelsDialog';
 import { trialDeleteText } from './deleteRules';
 
 // assets
 import MoreOutlined from '@ant-design/icons/MoreOutlined';
 import EditOutlined from '@ant-design/icons/EditOutlined';
+import TagsOutlined from '@ant-design/icons/TagsOutlined';
 import DeleteOutlined from '@ant-design/icons/DeleteOutlined';
 
 // ==============================|| TRIALS - TRIAL ACTIONS ||============================== //
 
 /**
- * A trial's menu (three dots): "Edit details" and "Delete trial", with their
- * dialogs. Used in the trials list and on the trial's page. Clicks inside it
+ * A trial's menu (three dots): "Edit details", "Training labels" and "Delete
+ * trial", with their dialogs. Used in the trials list and on the trial's page. Clicks inside it
  * stop here, so a table row around it does not open the trial; this covers
  * the dialogs too, which React reaches through the component tree.
  */
 export default function TrialActions({ trial, trials = [], onDeleted }) {
   const [anchor, setAnchor] = useState(null);
-  const [dialog, setDialog] = useState(null); // 'edit' | 'delete' | null
+  const [dialog, setDialog] = useState(null); // 'edit' | 'labels' | 'delete' | null
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   // the stored field map, read only while the edit dialog is open
@@ -97,6 +99,12 @@ export default function TrialActions({ trial, trials = [], onDeleted }) {
           </ListItemIcon>
           Edit details
         </MenuItem>
+        <MenuItem onClick={() => open('labels')}>
+          <ListItemIcon>
+            <TagsOutlined />
+          </ListItemIcon>
+          Training labels
+        </MenuItem>
         <MenuItem onClick={() => open('delete')} sx={{ color: 'error.main' }}>
           <ListItemIcon sx={{ color: 'inherit' }}>
             <DeleteOutlined />
@@ -117,6 +125,7 @@ export default function TrialActions({ trial, trials = [], onDeleted }) {
         onClose={close}
         onCreate={handleSave}
       />
+      {dialog === 'labels' && <TrainingLabelsDialog trial={trial} onClose={close} />}
       <DeleteDialog
         open={dialog === 'delete'}
         title="Delete trial"
