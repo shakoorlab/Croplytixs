@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import useSWR from 'swr';
 
 import { fetcher } from './client';
+import { dayOf, firstFlightDate } from './traits';
 import { resultsPath, useFlights, useTrial } from './trials';
 
 // ==============================|| API - RESULTS ||============================== //
@@ -36,25 +37,23 @@ export const FLAG_LABELS = {
   'edge-artefact': 'Mask touches the plot boundary'
 };
 
-const NONE = [];
-const DAY_MS = 86400000;
-// The rule the Traits page states, until a trial records its planting date.
-const PLANTING_BEFORE_FIRST_FLIGHT_DAYS = 21;
+// Future update: an audit sample, a random share of the plots that passed with
+// no flag, sent for a person to check. The backend does not make one yet (it
+// always returns audit: 0, backend/app/review.py), so the Review page and the
+// Reviewer hide it while this is false.
+export const SHOW_AUDIT = false;
 
-function plantingFor(flights) {
-  const first = flights
-    .map((flight) => flight.flightDate)
-    .filter(Boolean)
-    .sort()[0];
-  if (!first) return null;
-  return new Date(Date.parse(`${first}T00:00:00Z`) - PLANTING_BEFORE_FIRST_FLIGHT_DAYS * DAY_MS).toISOString().slice(0, 10);
-}
+const NONE = [];
 
 async function fetchAll(paths) {
   return Promise.all(paths.map((path) => fetcher(path)));
 }
 
-/** Returns { trial, flights, anchorId, planting, isLoading, error, trialError, mutate }. Flights are newest first. */
+/**
+ * Returns { trial, flights, anchorId, firstFlight, isLoading, error, trialError, mutate }.
+ * Flights are newest first. Each carries `day`, its days since the trial's first
+ * flight (`firstFlight`); api/traits.js counts them.
+ */
 export function useTrialResults(trialId) {
   const trialQuery = useTrial(trialId);
   const flightsQuery = useFlights(trialId);
@@ -71,25 +70,21 @@ export function useTrialResults(trialId) {
     keepPreviousData: true
   });
 
-  const planting = useMemo(() => plantingFor(flights), [flights]);
+  const firstFlight = useMemo(() => firstFlightDate(flights), [flights]);
   const enriched = useMemo(() => {
     const byId = new Map();
     (resultsQuery.data || []).forEach((result) => byId.set(result.flightId, result));
     return flights.map((flight) => {
       const result = byId.get(flight.id);
-      const dap =
-        planting && flight.flightDate
-          ? Math.round((Date.parse(`${flight.flightDate}T00:00:00Z`) - Date.parse(`${planting}T00:00:00Z`)) / DAY_MS)
-          : null;
       return {
         ...flight,
-        dap,
+        day: dayOf(flight.flightDate, firstFlight),
         results: result
           ? { plots: result.plots, summary: result.summary, version: result.version, model: result.model, settings: result.settings }
           : null
       };
     });
-  }, [flights, resultsQuery.data, planting]);
+  }, [flights, resultsQuery.data, firstFlight]);
 
   // The newest flight with results: the one Review and the Reviewer open on.
   // (Decisions patch this cache in place, so it isn't refetched after each one.)
@@ -99,7 +94,7 @@ export function useTrialResults(trialId) {
     trial: trialQuery.data,
     flights: enriched,
     anchorId,
-    planting,
+    firstFlight,
     isLoading: trialQuery.isLoading || flightsQuery.isLoading || (paths.length > 0 && resultsQuery.isLoading),
     trialError: trialQuery.error,
     error: flightsQuery.error || resultsQuery.error,

@@ -25,7 +25,7 @@ import TrialTabs from 'sections/trials/TrialTabs';
 import PlotReviewTable from 'sections/trials/review/PlotReviewTable';
 import { repLabel, resultMapping } from 'sections/trials/plotEstimate';
 import { NESTED_PANEL_FRAMED } from 'sections/trials/surfaces';
-import { useTrialResults } from 'api/results';
+import { SHOW_AUDIT, useTrialResults } from 'api/results';
 import { trialSubtitle } from 'api/trials';
 
 // assets
@@ -36,13 +36,14 @@ import SearchOutlined from '@ant-design/icons/SearchOutlined';
 const mono = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' };
 const NONE = [];
 
+// Future update: the audit sample filter shows when SHOW_AUDIT is true (api/results.js).
 const FILTERS = [
   { key: 'queue', label: 'Needs review' },
   { key: 'flagged', label: 'Flagged' },
-  { key: 'audit', label: 'Audit sample' },
+  SHOW_AUDIT && { key: 'audit', label: 'Audit sample' },
   { key: 'reviewed', label: 'Reviewed' },
   { key: 'all', label: 'All plots' }
-];
+].filter(Boolean);
 
 function matches(plot, filter) {
   switch (filter) {
@@ -227,7 +228,11 @@ export default function TrialReview() {
                 <StatTile
                   label="Needs review"
                   value={summary.pending}
-                  hint={`${summary.pendingFlags} flagged · ${summary.pending - summary.pendingFlags} audit`}
+                  hint={
+                    SHOW_AUDIT
+                      ? `${summary.pendingFlags} flagged · ${summary.pending - summary.pendingFlags} audit`
+                      : `${summary.pendingFlags} flagged`
+                  }
                   color={summary.pending ? 'warning.main' : 'success.main'}
                   onClick={() => setFilter('queue')}
                   active={filter === 'queue'}
@@ -239,13 +244,16 @@ export default function TrialReview() {
                   onClick={() => setFilter('flagged')}
                   active={filter === 'flagged'}
                 />
-                <StatTile
-                  label="Audit sample"
-                  value={summary.audit}
-                  hint="Random auto-passed plots"
-                  onClick={() => setFilter('audit')}
-                  active={filter === 'audit'}
-                />
+                {/* Future update: the audit sample tile shows when SHOW_AUDIT is true (api/results.js). */}
+                {SHOW_AUDIT && (
+                  <StatTile
+                    label="Audit sample"
+                    value={summary.audit}
+                    hint="Random auto-passed plots"
+                    onClick={() => setFilter('audit')}
+                    active={filter === 'audit'}
+                  />
+                )}
                 <StatTile
                   label="Reviewed"
                   value={summary.accepted + summary.rejected}

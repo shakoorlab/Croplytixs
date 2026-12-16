@@ -14,7 +14,7 @@ const mono = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' };
 // ==============================|| TRAITS - GROWTH CURVES ||============================== //
 
 /**
- * Fractional cover against days after planting, one line per genotype.
+ * Fractional cover against days since the trial's first flight, one line per genotype.
  *
  * A panel of 140 genotypes is unreadable as 140 equal lines, so the chart
  * shows the trial mean, the top genotypes by final cover, and whatever the
@@ -42,7 +42,7 @@ export default function GrowthCurves({ series, selected = [], topN = 8, showAll 
   }, [theme]);
 
   const { lines, legend } = useMemo(() => {
-    const x = dates.map((date) => date.dap);
+    const x = dates.map((date) => date.day);
     const selectedSet = new Set(selected);
     const top = genotypes.slice(0, topN).map((row) => row.genotype);
     const featured = [...new Set([...selected, ...top])];
@@ -117,7 +117,7 @@ export default function GrowthCurves({ series, selected = [], topN = 8, showAll 
           {
             data: lines.x,
             scaleType: 'linear',
-            label: 'Days after planting',
+            label: 'Days since first flight',
             min: Math.max(0, lines.x[0] - 3),
             max: lines.x[lines.x.length - 1] + 3,
             valueFormatter: (value) => `${Math.round(value)}`,

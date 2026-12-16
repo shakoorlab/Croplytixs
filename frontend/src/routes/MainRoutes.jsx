@@ -19,7 +19,6 @@ const TrialCompare = Loadable(lazy(() => import('pages/trials/compare')));
 const ModelRegistry = Loadable(lazy(() => import('pages/models/registry')));
 const ModelTraining = Loadable(lazy(() => import('pages/models/training')));
 const ModelRequests = Loadable(lazy(() => import('pages/models/requests')));
-// The old fixture pages (label pool, training runs, benchmark) are kept, not routed.
 
 // ==============================|| MAIN ROUTING ||============================== //
 

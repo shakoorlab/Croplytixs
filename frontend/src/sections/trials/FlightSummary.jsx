@@ -178,7 +178,7 @@ function describeOffset({ dxCm = 0, dyCm = 0, rotDeg = 0 }) {
 // most 32 MiB. Bigger files get signed download links along with the map viewer.
 const MAX_DOWNLOAD_BYTES = 31 * 1024 * 1024;
 
-export default function FlightSummary({ trialId, flight, onChanged, onUploadCancelled }) {
+export default function FlightSummary({ trialId, flight, day = null, onChanged, onUploadCancelled }) {
   const awaitingUpload = flight.status === 'awaiting_upload';
   const [downloadError, setDownloadError] = useState(null);
   const { models } = useModelOptions();
@@ -252,7 +252,7 @@ export default function FlightSummary({ trialId, flight, onChanged, onUploadCanc
           <SectionBox title="Flight Details" icon={<CalendarOutlined />} accent="info">
             <Row label="Flown on" help={HELP.flown}>
               <Typography variant="body2">{formatDay(flight.flightDate)}</Typography>
-              {flight.dap != null && <Detail>{flight.dap} days after planting</Detail>}
+              {day != null && <Detail>Day {day} since the trial&apos;s first flight</Detail>}
             </Row>
             <Row label="Camera" help={HELP.camera}>
               <Typography variant="body2">{flight.captureLabel || flight.capture}</Typography>
@@ -434,6 +434,7 @@ export default function FlightSummary({ trialId, flight, onChanged, onUploadCanc
 FlightSummary.propTypes = {
   trialId: PropTypes.string.isRequired,
   flight: PropTypes.object.isRequired,
+  day: PropTypes.number, // days since the trial's first flight (api/traits.js, dayOf)
   onChanged: PropTypes.func.isRequired,
   onUploadCancelled: PropTypes.func
 };

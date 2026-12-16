@@ -8,7 +8,6 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import Button from '@mui/material/Button';
 import Alert from '@mui/material/Alert';
-import Chip from '@mui/material/Chip';
 import LinearProgress from '@mui/material/LinearProgress';
 import MenuItem from '@mui/material/MenuItem';
 import Select from '@mui/material/Select';
@@ -41,6 +40,9 @@ import LineChartOutlined from '@ant-design/icons/LineChartOutlined';
 
 const mono = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' };
 
+// Future update: masks per plot. Training labels already exports image and mask chips.
+const SHOW_MASKS_EXPORT = false;
+
 // ==============================|| TRIALS - TRAITS ||============================== //
 
 /**
@@ -51,20 +53,20 @@ const mono = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' };
  */
 export default function TrialTraits() {
   const { trialId } = useParams();
-  const { trial, flights, isLoading, error, trialError } = useTrialResults(trialId);
+  const { trial, flights, firstFlight, isLoading, error, trialError } = useTrialResults(trialId);
 
-  const [dap, setDap] = useState(null);
+  const [day, setDay] = useState(null);
   const [selected, setSelected] = useState([]);
   const [filter, setFilter] = useState('');
   const [showAll, setShowAll] = useState(true);
 
-  const series = useMemo(() => buildTraitSeries(flights, { coverAtDap: dap }), [flights, dap]);
-  const { dates, genotypes, targetDap } = series;
+  const series = useMemo(() => buildTraitSeries(flights, { coverAtDay: day }), [flights, day]);
+  const { dates, genotypes, targetDay } = series;
 
-  const dapOptions = useMemo(() => {
+  const dayOptions = useMemo(() => {
     if (!dates.length) return [];
-    const min = Math.ceil(dates[0].dap / 5) * 5;
-    const max = Math.floor(dates[dates.length - 1].dap / 5) * 5;
+    const min = Math.ceil(dates[0].day / 5) * 5;
+    const max = Math.floor(dates[dates.length - 1].day / 5) * 5;
     const options = [];
     for (let value = min; value <= max; value += 5) options.push(value);
     return options;
@@ -118,7 +120,7 @@ export default function TrialTraits() {
     const slug = (trial?.name || trialId).toLowerCase().replace(/[^a-z0-9]+/g, '-');
     downloadText(
       `Traits_${slug}-${resultSet.label.replace(/[^a-z0-9.]+/gi, '-')}.csv`,
-      traitsToCsv(series, { trialName: trial?.name || trialId })
+      traitsToCsv(series, { trialName: trial?.name || trialId, firstFlightDate: firstFlight })
     );
   };
 
@@ -131,13 +133,16 @@ export default function TrialTraits() {
           subtitle={trialSubtitle(trial)}
           actions={
             <Stack direction="row" sx={{ gap: 1 }}>
-              <Tooltip title="Per-plot masks as PNG + GeoTIFF-aligned index, with the run manifest — arrives with the processing worker">
-                <span>
-                  <Button variant="outlined" color="secondary" disabled>
-                    Masks + manifest
-                  </Button>
-                </span>
-              </Tooltip>
+              {/* Future update: masks per plot. Training labels already exports image and mask chips. */}
+              {SHOW_MASKS_EXPORT && (
+                <Tooltip title="Per-plot masks as PNG + GeoTIFF-aligned index, with the run manifest — arrives with the processing worker">
+                  <span>
+                    <Button variant="outlined" color="secondary" disabled>
+                      Masks + manifest
+                    </Button>
+                  </span>
+                </Tooltip>
+              )}
               <Button variant="contained" startIcon={<DownloadOutlined />} onClick={exportCsv} disabled={!dates.length}>
                 Export Traits CSV
               </Button>
@@ -162,55 +167,34 @@ export default function TrialTraits() {
               </Box>
               <Typography variant="subtitle1">No processed flights yet</Typography>
               <Typography variant="body2" color="text.secondary" align="center" sx={{ maxWidth: 440 }}>
-                Traits are derived from the QC-accepted cover series. They appear once the first flight finishes inference; growth curves
-                need two.
+                Traits use every plot except rejected ones. They appear once the first flight finishes inference; growth curves need two.
               </Typography>
             </Stack>
           )}
 
           {dates.length > 0 && (
             <Stack sx={{ gap: 2.5 }}>
-              {/* ---- result set + controls ---- */}
+              {/* ---- model + controls ---- */}
+              {/* Comparing two result versions of a flight is the Compare tab. */}
               <Stack direction="row" sx={{ gap: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
-                <FormControl size="small" sx={{ minWidth: 300 }}>
-                  <InputLabel id="traits-set-label">Result set</InputLabel>
-                  <Select labelId="traits-set-label" label="Result set" value="current">
-                    <MenuItem value="current">
-                      <Stack direction="row" sx={{ gap: 1, alignItems: 'center' }}>
-                        <Box component="span" sx={mono}>
-                          {resultSet.label}
-                        </Box>
-                        <Chip
-                          size="small"
-                          label="frozen for season"
-                          sx={{ bgcolor: 'success.lighter', color: 'success.main', height: 18, fontSize: '0.65rem' }}
-                        />
-                      </Stack>
-                    </MenuItem>
-                    <MenuItem value="rerun" disabled>
-                      <Stack direction="row" sx={{ gap: 1, alignItems: 'center' }}>
-                        <Box component="span" sx={mono}>
-                          v2.3-rc1
-                        </Box>
-                        <Typography variant="caption" color="text.secondary">
-                          Not run on this trial — re-run from Models creates a parallel set
-                        </Typography>
-                      </Stack>
-                    </MenuItem>
-                  </Select>
-                </FormControl>
+                <Typography variant="body2">
+                  Model:{' '}
+                  <Box component="span" sx={mono}>
+                    {resultSet.label}
+                  </Box>
+                </Typography>
 
                 <FormControl size="small" sx={{ minWidth: 150 }}>
-                  <InputLabel id="traits-dap-label">Cover at</InputLabel>
+                  <InputLabel id="traits-day-label">Cover at</InputLabel>
                   <Select
-                    labelId="traits-dap-label"
+                    labelId="traits-day-label"
                     label="Cover at"
-                    value={targetDap ?? ''}
-                    onChange={(event) => setDap(Number(event.target.value))}
+                    value={targetDay ?? ''}
+                    onChange={(event) => setDay(Number(event.target.value))}
                   >
-                    {dapOptions.map((value) => (
+                    {dayOptions.map((value) => (
                       <MenuItem key={value} value={value}>
-                        {value} DAP
+                        Day {value}
                       </MenuItem>
                     ))}
                   </Select>
@@ -219,11 +203,7 @@ export default function TrialTraits() {
 
               <Stack direction="row" sx={{ gap: 1.5, alignItems: 'stretch', flexWrap: 'wrap' }}>
                 <StatTile label="Genotypes" value={genotypes.length} hint={`${summary.accepted} plot-dates in series`} />
-                <StatTile
-                  label="Dates"
-                  value={dates.length}
-                  hint={`${dates[0].dap}–${dates[dates.length - 1].dap} DAP · planting = first flight − 21 d`}
-                />
+                <StatTile label="Dates" value={dates.length} hint={`Day 0 = first flight, ${firstFlight}`} />
                 <StatTile
                   label="Corrections"
                   value={summary.corrected}
@@ -238,8 +218,8 @@ export default function TrialTraits() {
                   <Stack>
                     <Typography variant="subtitle1">Growth dynamics</Typography>
                     <Typography variant="caption" color="text.secondary">
-                      Mean of QC-accepted plots per genotype · {selected.length ? `${selected.length} selected` : 'top 8 by final cover'} ·
-                      click a row to highlight
+                      Mean per genotype of every plot except rejected ones ·{' '}
+                      {selected.length ? `${selected.length} selected` : 'top 8 by final cover'} · click a row to highlight
                     </Typography>
                   </Stack>
                   <Box sx={{ flex: 1 }} />
@@ -263,7 +243,7 @@ export default function TrialTraits() {
                 <Stack>
                   <Typography variant="subtitle1">Derived traits</Typography>
                   <Typography variant="caption" color="text.secondary">
-                    Per genotype, from the accepted series · ranked by final cover
+                    Per genotype, from every plot except rejected ones · ranked by final cover
                   </Typography>
                 </Stack>
                 <Box sx={{ flex: 1 }} />
@@ -280,7 +260,7 @@ export default function TrialTraits() {
                   sx={{ width: 240 }}
                 />
               </Stack>
-              <TraitsTable genotypes={genotypes} targetDap={targetDap} selected={selected} onToggle={toggle} filter={filter} />
+              <TraitsTable genotypes={genotypes} targetDay={targetDay} selected={selected} onToggle={toggle} filter={filter} />
             </Stack>
           )}
         </TrialTabs>

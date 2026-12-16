@@ -14,6 +14,31 @@
  */
 
 const round1 = (value) => (value == null ? null : Math.round(value * 10) / 10);
+const DAY_MS = 86400000;
+
+// ---------------------------------------------------------------------------
+// days
+// ---------------------------------------------------------------------------
+
+// Future update: when a trial records its planting date, count days after planting here.
+// Until then every day is counted from the trial's first flight (day 0). These two
+// functions are the only place the count is made: api/results.js and the flight page use them.
+
+/** The trial's first flight date (yyyy-mm-dd) among `flights`, or null when none has a date. */
+export function firstFlightDate(flights = []) {
+  return (
+    flights
+      .map((flight) => flight.flightDate)
+      .filter(Boolean)
+      .sort()[0] || null
+  );
+}
+
+/** Whole days from the trial's first flight to `flightDate`: 0 on the first flight. Null when a date is missing. */
+export function dayOf(flightDate, firstDate) {
+  if (!flightDate || !firstDate) return null;
+  return Math.round((Date.parse(`${flightDate}T00:00:00Z`) - Date.parse(`${firstDate}T00:00:00Z`)) / DAY_MS);
+}
 
 /** Linear interpolation of `points` ([{ t, v }], ascending t) at t. Null outside the range. */
 export function valueAt(points, t) {
@@ -68,18 +93,19 @@ export function steepestRise(points) {
 /**
  * Builds the per-genotype series.
  *
- * @param flights  enriched flights (only `complete` ones with `results` are used)
- * @param options  coverAtDap — the "cover at N DAP" trait's N
- * @returns { dates, genotypes, defaultDap }
+ * @param flights  enriched flights (only `complete` ones with `results` are used); each
+ *                 carries `day`, its days since the trial's first flight
+ * @param options  coverAtDay — the "cover at day N" trait's N
+ * @returns { dates, genotypes, defaultDay, targetDay }
  */
-export function buildTraitSeries(flights, { coverAtDap = null } = {}) {
+export function buildTraitSeries(flights, { coverAtDay = null } = {}) {
   const dated = flights
     .filter((flight) => flight.status === 'complete' && flight.results)
     .sort((a, b) => (a.flightDate < b.flightDate ? -1 : 1));
 
-  const dates = dated.map((flight) => ({ flightId: flight.id, flightDate: flight.flightDate, dap: flight.dap, model: flight.model }));
-  const defaultDap = dates.length ? Math.round(dates[Math.floor((dates.length - 1) / 2)].dap / 5) * 5 : null;
-  const targetDap = coverAtDap ?? defaultDap;
+  const dates = dated.map((flight) => ({ flightId: flight.id, flightDate: flight.flightDate, day: flight.day, model: flight.model }));
+  const defaultDay = dates.length ? Math.round(dates[Math.floor((dates.length - 1) / 2)].day / 5) * 5 : null;
+  const targetDay = coverAtDay ?? defaultDay;
 
   // genotype → date index → accepted covers
   const byGenotype = new Map();
@@ -101,7 +127,7 @@ export function buildTraitSeries(flights, { coverAtDap = null } = {}) {
 
   const genotypes = [...byGenotype.values()].map((entry) => {
     const series = entry.covers.map((covers) => (covers.length ? covers.reduce((sum, v) => sum + v, 0) / covers.length : null));
-    const points = dates.map((date, i) => ({ t: date.dap, v: series[i] })).filter((point) => point.v != null);
+    const points = dates.map((date, i) => ({ t: date.day, v: series[i] })).filter((point) => point.v != null);
     const rise = steepestRise(points);
     const last = points[points.length - 1] || null;
     return {
@@ -118,11 +144,11 @@ export function buildTraitSeries(flights, { coverAtDap = null } = {}) {
         daysTo50Censored: points.length > 0 && points[0].v >= 50,
         auc: Math.round(areaUnder(points)),
         maxRate: rise ? round1(rise.rate) : null,
-        maxRateWindow: rise ? `${rise.from}–${rise.to} DAP` : null,
-        coverAt: round1(valueAt(points, targetDap)),
-        coverAtDap: targetDap,
+        maxRateWindow: rise ? `day ${rise.from}–${rise.to}` : null,
+        coverAt: round1(valueAt(points, targetDay)),
+        coverAtDay: targetDay,
         finalCover: last ? round1(last.v) : null,
-        finalDap: last ? last.t : null
+        finalDay: last ? last.t : null
       }
     };
   });
@@ -132,7 +158,7 @@ export function buildTraitSeries(flights, { coverAtDap = null } = {}) {
     row.rank = index + 1;
   });
 
-  return { dates, genotypes, defaultDap, targetDap };
+  return { dates, genotypes, defaultDay, targetDay };
 }
 
 // ---------------------------------------------------------------------------
@@ -145,24 +171,28 @@ const csvCell = (value) => {
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 };
 
-/** Long-form CSV: one row per genotype × date, traits repeated on every row of the genotype. */
-export function traitsToCsv({ dates, genotypes }, { trialName = '', modelVersion = '' } = {}) {
+/**
+ * Long-form CSV: one row per genotype × date, traits repeated on every row of
+ * the genotype. Days count from the trial's first flight, `firstFlightDate`.
+ */
+export function traitsToCsv({ dates, genotypes }, { trialName = '', modelVersion = '', firstFlightDate: firstDate = '' } = {}) {
   const header = [
     'trial',
     'genotype',
     'plots',
     'flight_date',
-    'dap',
+    'first_flight_date',
+    'days_since_first_flight',
     'model_version',
     'fractional_cover_pct',
-    'days_to_50_cover',
+    'days_from_first_flight_to_50_cover',
     'days_to_50_is_upper_bound',
     'cover_auc_cover_days',
     'max_growth_rate_pct_per_day',
-    `cover_at_dap`,
-    'cover_at_dap_value',
+    'cover_at_day',
+    'cover_at_day_value',
     'final_cover_pct',
-    'final_cover_dap'
+    'final_cover_day'
   ];
   const rows = [header.join(',')];
   genotypes.forEach((row) => {
@@ -173,17 +203,18 @@ export function traitsToCsv({ dates, genotypes }, { trialName = '', modelVersion
           row.genotype,
           row.reps,
           date.flightDate,
-          date.dap,
+          firstDate,
+          date.day,
           modelVersion || date.model,
           round1(row.series[i]),
           row.traits.daysTo50,
           row.traits.daysTo50Censored ? 'true' : 'false',
           row.traits.auc,
           row.traits.maxRate,
-          row.traits.coverAtDap,
+          row.traits.coverAtDay,
           row.traits.coverAt,
           row.traits.finalCover,
-          row.traits.finalDap
+          row.traits.finalDay
         ]
           .map(csvCell)
           .join(',')

@@ -334,9 +334,7 @@ export default function FlightDateSetup() {
         modelsUnavailable={Boolean(modelsError)}
         onModelChange={setModelId}
         onUpload={handleUpload}
-        onOverrideGsd={() => {
-          // opens a dialog collecting altitude + sensor + focal length
-        }}
+        // Future update: override the ground sample distance (pass onOverrideGsd to show the button).
       />
 
       {submitError && (
