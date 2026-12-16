@@ -12,12 +12,16 @@ will not be used; Delete removes a run that is not working, with its files.
 These three take ?dryRun=true, and their rules are in app/model_actions.py.
 Archive, roll back, delete a version and reset are on /api/models.
 
+Two routes only read: /pool says what a run started now would train on, and
+/{run_id}/report serves a complete run's full report (report.json).
+
 Every route needs the Model manager role (auth.require_model_manager); a
 member gets 403 and nothing changes.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -43,6 +47,11 @@ router = APIRouter(prefix="/model-runs", tags=["model runs"])
 ALREADY_RUNNING = "A training run is already queued or running. Wait for it to finish."
 
 
+def _build_pool(repo: Repo, store: ObjectStore):
+    """The plots a run started now would use, with the TRAIN_* settings."""
+    return build_pool(repo, store, corrected_weight=settings.TRAIN_CORRECTED_WEIGHT, accepted_max_share=settings.TRAIN_ACCEPTED_MAX_SHARE)
+
+
 @router.post("", status_code=201)
 def create_run(
     background: BackgroundTasks,
@@ -56,7 +65,7 @@ def create_run(
     if any(runs.is_active(r) for r in repo.list_training_runs()):
         raise HTTPException(409, ALREADY_RUNNING)
     try:
-        pool = build_pool(repo, store, corrected_weight=settings.TRAIN_CORRECTED_WEIGHT, accepted_max_share=settings.TRAIN_ACCEPTED_MAX_SHARE)
+        pool = _build_pool(repo, store)
     except TrainingPoolError as exc:
         raise HTTPException(422, str(exc)) from exc
     by = user.email or user.uid
@@ -71,6 +80,21 @@ def create_run(
 def list_runs(user: User = Depends(require_model_manager), repo: Repo = Depends(get_repo)):
     """Every training run, newest first."""
     return [runs.settled(r) for r in repo.list_training_runs()]
+
+
+@router.get("/pool")
+def get_pool(user: User = Depends(require_model_manager), repo: Repo = Depends(get_repo), store: ObjectStore = Depends(get_store)):
+    """What a run started now would train on, and the current Global it would
+    start from. Always 200: when no plot can train, `ready` is false and
+    `reason` says why. Writes nothing. Declared before /{run_id}, so "pool" is
+    not read as a run id."""
+    current = current_global(repo)
+    answer = {"currentGlobal": {"id": current.id, "label": current.label}}
+    try:
+        pool = _build_pool(repo, store)
+    except TrainingPoolError as exc:
+        return {"ready": False, "reason": str(exc), "warnings": [], **answer}
+    return {"ready": True, "warnings": list(pool.warnings), **answer, **pool.counts()}
 
 
 @router.get("/{run_id}")
@@ -106,3 +130,19 @@ def delete_run(
     """Delete a run that is not queued, running or scoring: its snapshot, its candidate and its record."""
     by = user.email or user.uid
     return act(lambda: model_actions.plan_delete_run(run_id, repo, store, by), dry_run=dry_run, repo=repo, user=user)
+
+
+@router.get("/{run_id}/report")
+def get_report(run_id: str, user: User = Depends(require_model_manager), repo: Repo = Depends(get_repo), store: ObjectStore = Depends(get_store)):
+    """A complete run's full report (training/snapshots/{run_id}/report.json):
+    the per-site table, one row per test plot and the loss curve. Writes nothing."""
+    record = repo.get_training_run(run_id)
+    if not record:
+        raise HTTPException(404, f"No training run '{run_id}'.")
+    status = runs.settled(record).get("status")
+    if status != "complete":
+        raise HTTPException(404, f"Run {run_id} has no report: it is {status}.")
+    key = runs.snapshot_prefix(run_id) + "report.json"
+    if not store.exists(key):
+        raise HTTPException(404, f"The report of run {run_id} is missing from the bucket.")
+    return json.loads(b"".join(store.open(key)))

@@ -102,7 +102,9 @@ the end of `docs/gcp-setup.md` (Application Default Credentials).
 | POST | `/api/model-requests/{set_id}/deny` | Model manager only: deny a pending submission, `{reason}` (1 to 500 characters); the member sees the reason |
 | POST | `/api/model-runs` | Model manager only: start a training run of the Global model on approved submissions, `{note?}` (app/training). 409 while a run is queued or running; 422 when no approved plot can train. Nothing here makes a model active |
 | GET | `/api/model-runs` | Model manager only: every training run, newest first |
+| GET | `/api/model-runs/pool` | Model manager only: what a run started now would train on (the pool's counts and warnings) and the current Global. Always 200: `ready` is false, with the `reason`, when no plot can train. Writes nothing |
 | GET | `/api/model-runs/{run_id}` | Model manager only: one run: status (queued, running, scoring, complete or failed), parent, settings, counts, progress, candidate, report, error |
+| GET | `/api/model-runs/{run_id}/report` | Model manager only: a complete run's full report (`report.json`): the per-site table, one row per test plot and the loss curve. 404 when the run is not complete or the file is missing |
 | POST | `/api/model-runs/{run_id}/promote` | Model manager only: make a complete run's candidate the next Global version and the current Global |
 | POST | `/api/model-runs/{run_id}/reject` | Model manager only: record that a complete run's candidate is not used. Its files are kept |
 | DELETE | `/api/model-runs/{run_id}` | Model manager only: delete a run that is not working: its snapshot, its candidate and its record |

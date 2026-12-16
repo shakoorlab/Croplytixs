@@ -16,8 +16,9 @@ const TrialTraits = Loadable(lazy(() => import('pages/trials/traits')));
 
 // render - models (back-of-house)
 const ModelRegistry = Loadable(lazy(() => import('pages/models/registry')));
+const ModelTraining = Loadable(lazy(() => import('pages/models/training')));
 const ModelRequests = Loadable(lazy(() => import('pages/models/requests')));
-// Label pool, training runs and benchmark are on hold: their pages are kept, not routed.
+// The old fixture pages (label pool, training runs, benchmark) are kept, not routed.
 
 // ==============================|| MAIN ROUTING ||============================== //
 
@@ -78,6 +79,10 @@ const MainRoutes = {
         {
           index: true,
           element: <ModelRegistry />
+        },
+        {
+          path: 'training',
+          element: <ModelTraining />
         },
         {
           path: 'requests',

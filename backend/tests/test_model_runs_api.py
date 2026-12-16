@@ -7,6 +7,10 @@ run stays queued; tests/test_training_job.py runs one.
 
 from __future__ import annotations
 
+import copy
+import io
+import json
+
 import pytest
 
 from app import auth, jobs
@@ -14,6 +18,7 @@ from app.main import app
 from app.model_registry import MODELS, current_global
 from app.settings import settings
 from app.training import runs
+from app.training.pool import ACCEPTED_ONLY
 from tests.conftest import TEST_USER
 from tests.test_model_requests import MANAGER
 from tests.test_training_pool import add_set, plot_ids, row
@@ -133,6 +138,70 @@ def test_the_list_is_newest_first_and_an_unknown_run_is_404(manager, repo):
 
 def test_current_global_is_the_highest_active_global():
     assert current_global().id == "yam-canopy-global-v1"
+
+
+# ---- the pool and the report: read only ------------------------------------------------------------
+def test_a_member_gets_403_on_the_pool_and_the_report(client, repo, approved):
+    app.dependency_overrides[auth.current_user] = lambda: TEST_USER
+    a_run(repo, "tr_1", "complete")
+    assert client.get("/api/model-runs/pool").status_code == 403
+    assert client.get("/api/model-runs/tr_1/report").status_code == 403
+
+
+def test_the_pool_says_what_a_run_would_train_on_and_writes_nothing(manager, repo, store, approved):
+    before, keys = copy.deepcopy(vars(repo)), store.list_keys("")
+    r = manager.get("/api/model-runs/pool")
+    assert r.status_code == 200, r.text
+    pool = r.json()
+    assert pool["ready"] is True and pool["warnings"] == []
+    assert pool["currentGlobal"] == {"id": "yam-canopy-global-v1", "label": "Global v1"}
+    assert pool["train"] == {"corrected": 1, "accepted": 2, "total": 3} and pool["test"]["total"] == 1
+    assert pool["sets"] == 1 and pool["perEpoch"]["corrected"] == 1
+    assert [s["site"] for s in pool["sites"]] == ["Godet"]
+    assert vars(repo) == before and store.list_keys("") == keys
+    assert repo.list_training_runs() == [], "'pool' is not read as a run id, and no run is made"
+
+
+def test_a_pool_of_accepted_plots_only_carries_its_warning(manager, repo, store):
+    add_set(repo, store, "ls_acc", [row(i) for i in plot_ids("train", 2)])
+    pool = manager.get("/api/model-runs/pool").json()
+    assert pool["ready"] is True and pool["warnings"] == [ACCEPTED_ONLY]
+
+
+def test_a_pool_that_cannot_train_is_200_with_the_reason(manager, repo, store):
+    r = manager.get("/api/model-runs/pool")
+    assert r.status_code == 200
+    pool = r.json()
+    assert pool["ready"] is False and "no approved plots to train on" in pool["reason"]
+    assert pool["warnings"] == [] and pool["currentGlobal"]["label"] == "Global v1"
+    assert "train" not in pool
+
+
+def test_the_report_of_a_complete_run(manager, repo, store):
+    a_run(repo, "tr_done", "complete")
+    report = {"runId": "tr_done", "plots": [{"plotId": "7", "candidate": {"iou": 0.8}}], "lossCurve": [{"epoch": 1, "loss": 0.3}]}
+    store.put(runs.snapshot_prefix("tr_done") + "report.json", io.BytesIO(json.dumps(report).encode()))
+    keys = store.list_keys("")
+    r = manager.get("/api/model-runs/tr_done/report")
+    assert r.status_code == 200, r.text
+    assert r.json() == report
+    assert store.list_keys("") == keys
+
+
+@pytest.mark.parametrize(
+    "run_id,status,detail",
+    [
+        ("tr_nope", None, "No training run 'tr_nope'."),
+        ("tr_failed", "failed", "Run tr_failed has no report: it is failed."),
+        ("tr_running", "running", "Run tr_running has no report: it is running."),
+        ("tr_lost", "complete", "The report of run tr_lost is missing from the bucket."),
+    ],
+)
+def test_no_report_is_404(manager, repo, run_id, status, detail):
+    if status:
+        a_run(repo, run_id, status, startedAt=None)
+    r = manager.get(f"/api/model-runs/{run_id}/report")
+    assert r.status_code == 404 and r.json()["detail"] == detail
 
 
 # ---- starting the job ----------------------------------------------------------------------------
