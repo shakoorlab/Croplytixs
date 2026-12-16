@@ -96,10 +96,11 @@ the end of `docs/gcp-setup.md` (Application Default Credentials).
 | GET | `/api/trials/{trial_id}/label-sets/preview` | what a set would hold, without building it (`?kind=&flightIds=a,b`); for a submission also new, changed and alreadySubmitted |
 | GET | `/api/trials/{trial_id}/label-sets/{set_id}` | one label set: status (queued, running, complete or failed), counts, error |
 | GET | `/api/trials/{trial_id}/label-sets/{set_id}/download` | a signed link to the set's labels.zip, good for 15 minutes; 409 until the set is complete |
-| GET | `/api/model-requests` | Model manager only: submissions of every account, newest first (`?state=pending`, the default, or `approved`, `denied`, `all`) |
+| GET | `/api/model-requests` | Model manager only: submissions of every account, newest first (`?state=pending`, the default, or `approved`, `denied`, `revoked`, `all`) |
 | GET | `/api/model-requests/{set_id}/download` | Model manager only: a signed link to a submission's labels.zip, good for 15 minutes; 409 until it is complete |
 | POST | `/api/model-requests/{set_id}/approve` | Model manager only: approve a complete, pending submission |
 | POST | `/api/model-requests/{set_id}/deny` | Model manager only: deny a pending submission, `{reason}` (1 to 500 characters); the member sees the reason |
+| POST | `/api/model-requests/{set_id}/revoke` | Model manager only: revoke an approved submission, `{reason}` (1 to 500 characters). Its plots leave the next training run and can be submitted again; runs already made keep them. Who approved it and when stay on the review. 409 while a training run is working |
 | POST | `/api/model-runs` | Model manager only: start a training run of the Global model on approved submissions, `{note?}` (app/training). 409 while a run is queued or running; 422 when no approved plot can train. Nothing here makes a model active |
 | GET | `/api/model-runs` | Model manager only: every training run, newest first |
 | GET | `/api/model-runs/pool` | Model manager only: what a run started now would train on (the pool's counts and warnings) and the current Global. Always 200: `ready` is false, with the `reason`, when no plot can train. Writes nothing |
@@ -129,6 +130,12 @@ The rules are in `app/model_actions.py`; where each model lives is in
   version and makes it current. A run whose parent is no longer the current
   Global is not promoted: start a new run. A per-site check that did not pass
   is a warning, not a block.
+- The per-site check reports IoU, Dice, the cover error and the R² of cover.
+  R² needs at least 5 test plots; the decision uses IoU only.
+- A promoted version's `scores` hold the candidate's figures on the run's
+  held-out test plots, and `scores.compared` holds the parent's and Base's on
+  the same plots: `{testPlots, sites, parent, base}`. Versions promoted before
+  this field was added do not have it.
 - A version number is never used again, even after a delete.
 - An archived version is not in the model list, but it still resolves: old
   results open and run again.

@@ -1,6 +1,7 @@
 """
 /api/model-requests (app/routers/model_requests.py): the Model manager's
-queue of submissions. A member gets 403 and nothing changes.
+queue of submissions, and approve, deny and revoke. A member gets 403 and
+nothing changes.
 """
 
 from __future__ import annotations
@@ -13,7 +14,9 @@ import pytest
 from app import auth, labelsets
 from app.db import utcnow
 from app.main import app
+from app.model_registry import current_global
 from app.settings import settings
+from app.training import pool, runs
 from tests.conftest import TEST_USER
 from tests.test_label_sets_api import ACCOUNT, PLOTS, accept, processed, put_json, submit
 
@@ -87,8 +90,9 @@ def test_a_member_gets_403_on_every_route_and_nothing_changes(client, trial, fli
         client.get(f"/api/model-requests/{set_id}/download"),
         client.post(f"/api/model-requests/{set_id}/approve"),
         client.post(f"/api/model-requests/{set_id}/deny", json={"reason": "no"}),
+        client.post(f"/api/model-requests/{set_id}/revoke", json={"reason": "no"}),
     ]
-    assert [r.status_code for r in calls] == [403, 403, 403, 403]
+    assert [r.status_code for r in calls] == [403, 403, 403, 403, 403]
     assert calls[0].json()["detail"] == "Only a Model manager can do this."
     assert repo.get_label_set_unscoped(set_id) == before
     assert store.list_keys("labels/") == files
@@ -209,6 +213,86 @@ def test_the_member_sees_the_reason_and_can_submit_again(client, trial, flight, 
     mine = client.get(f"/api/trials/{trial['id']}/label-sets").json()[0]
     assert mine["review"]["state"] == "denied" and mine["review"]["reason"] == "Blurry flight."
     assert submit(client, trial).status_code == 201, "a denied request no longer blocks"
+
+
+# ---- revoke ------------------------------------------------------------------------
+def revoke(client, set_id, reason="The plot ids were shifted."):
+    return client.post(f"/api/model-requests/{set_id}/revoke", json={"reason": reason})
+
+
+def test_revoke_keeps_who_approved_it_and_the_files(client, trial, flight, repo, store, as_manager):
+    set_id = complete(repo, store, submit(client, trial).json()["id"])
+    as_manager()
+    client.post(f"/api/model-requests/{set_id}/approve")
+    approved = repo.get_label_set_unscoped(set_id)["review"]
+    files = store.list_keys("labels/")
+    r = revoke(client, set_id, "  The plot ids were shifted.  ")
+    assert r.status_code == 200, r.text
+    review = repo.get_label_set_unscoped(set_id)["review"]
+    assert review == {
+        "state": "revoked",
+        "by": MANAGER.email,
+        "at": review["at"],
+        "reason": "The plot ids were shifted.",
+        "approvedBy": approved["by"],
+        "approvedAt": approved["at"],
+    }
+    assert review["at"]
+    assert r.json()["review"] == review
+    assert store.list_keys("labels/") == files, "files never change"
+    ids = lambda state: [r["id"] for r in client.get("/api/model-requests", params={"state": state}).json()]  # noqa: E731
+    assert ids("revoked") == [set_id] and ids("approved") == []
+    again = revoke(client, set_id)
+    assert again.status_code == 409 and again.json()["detail"] == "Only an approved request can be revoked. This one is revoked."
+    assert client.post(f"/api/model-requests/{set_id}/approve").status_code == 409
+    assert client.post(f"/api/model-requests/{set_id}/deny", json={"reason": "late"}).status_code == 409
+
+
+def test_revoke_needs_an_approved_request_and_a_reason(client, trial, flight, repo, store, as_manager):
+    set_id = complete(repo, store, submit(client, trial).json()["id"])
+    other_account_submission(repo, store)
+    as_manager()
+    r = revoke(client, "ls_their")
+    assert r.status_code == 409 and r.json()["detail"] == "Only an approved request can be revoked. This one is pending."
+    client.post("/api/model-requests/ls_their/deny", json={"reason": "Blurry."})
+    r = revoke(client, "ls_their")
+    assert r.status_code == 409 and r.json()["detail"] == "Only an approved request can be revoked. This one is denied."
+    assert revoke(client, "ls_nope").status_code == 404
+    client.post(f"/api/model-requests/{set_id}/approve")
+    approved = repo.get_label_set_unscoped(set_id)["review"]
+    for body in ({}, {"reason": ""}, {"reason": "   "}, {"reason": "x" * 501}, {"reason": "ok", "extra": 1}):
+        assert client.post(f"/api/model-requests/{set_id}/revoke", json=body).status_code == 422, body
+    assert repo.get_label_set_unscoped(set_id)["review"] == approved
+
+
+@pytest.mark.parametrize("status", ["queued", "running", "scoring"])
+def test_revoke_waits_for_a_working_training_run(status, client, trial, flight, repo, store, as_manager):
+    set_id = complete(repo, store, submit(client, trial).json()["id"])
+    as_manager()
+    client.post(f"/api/model-requests/{set_id}/approve")
+    repo.create_training_run({**runs.new_record("tr_busy", current_global(repo), by="m@example.com"), "status": status, "startedAt": utcnow()})
+    before = repo.get_label_set_unscoped(set_id)
+    r = revoke(client, set_id)
+    assert r.status_code == 409 and r.json()["detail"] == "A training run is working. Revoke after it finishes."
+    assert repo.get_label_set_unscoped(set_id) == before
+    repo.update_training_run("tr_busy", {"status": "complete"})
+    assert revoke(client, set_id).status_code == 200, "a finished run does not block"
+
+
+def test_a_revoked_request_leaves_the_pool_and_its_plots_can_be_submitted_again(client, trial, flight, repo, store, as_manager):
+    set_id = complete(repo, store, submit(client, trial).json()["id"])
+    as_manager()
+    client.post(f"/api/model-requests/{set_id}/approve")
+    assert [r["id"] for r in pool.approved_sets(repo)] == [set_id]
+    as_manager(TEST_USER)
+    assert submit(client, trial).status_code == 409, "an approved request blocks"
+    as_manager()
+    assert revoke(client, set_id).status_code == 200
+    assert pool.approved_sets(repo) == [], "the next training run leaves it out"
+    as_manager(TEST_USER)
+    mine = client.get(f"/api/trials/{trial['id']}/label-sets").json()[0]
+    assert mine["review"]["state"] == "revoked" and mine["review"]["reason"] == "The plot ids were shifted."
+    assert submit(client, trial).status_code == 201, "a revoked request no longer blocks"
 
 
 def test_list_submissions_filters_by_kind_and_review(repo):

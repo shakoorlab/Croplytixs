@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   REPORT_COLUMNS,
+  comparisonText,
   countsText,
   coverMaeOf,
   csvCell,
@@ -16,6 +17,7 @@ import {
   progressValue,
   reportCsv,
   runStatus,
+  scoresText,
   sitesText,
   skippedText,
   toCsv
@@ -128,13 +130,74 @@ test('the pass line', () => {
 // ---- the registry and the history ----
 test('where a model came from', () => {
   const v1 = { family: 'global', number: 1, parent: 'yam-canopy-unet-v1' };
-  assert.equal(parentText(v1, 'Base v1'), 'Copy of Base v1.');
+  assert.equal(parentText(v1, 'Base v1'), '', 'its Trained on line already says it');
   assert.equal(
     parentText({ family: 'global', number: 2, parent: 'yam-canopy-global-v1', run_id: 'tr_ab12' }, 'Global v1'),
     'Made from Global v1. Run tr_ab12.'
   );
   assert.equal(parentText({ family: 'global', number: 3, parent: 'yam-canopy-global-v2' }), 'Made from yam-canopy-global-v2.');
   assert.equal(parentText({ family: 'base', number: 1, parent: null }), '');
+});
+
+test('where the scores come from', () => {
+  assert.equal(
+    scoresText({ id: 'yam-canopy-unet-v1', scores: { method: '5-fold cross-validation, out of fold' } }),
+    'Scores: 5-fold cross-validation, out of fold, on the 75 Roujol A plots (lab handoff).'
+  );
+  assert.equal(scoresText({ id: 'yam-canopy-global-v1', scores: {} }), 'Scores: same as Base v1 (5-fold cross-validation on Roujol A).');
+  assert.equal(
+    scoresText({ id: 'yam-canopy-global-v2', scores: { method: 'Run tr_ab12, held-out test plots' } }),
+    'Scores: Run tr_ab12, held-out test plots.'
+  );
+  assert.equal(scoresText({ id: 'yam-canopy-global-v3', scores: {} }), '');
+  assert.equal(scoresText(undefined), '');
+});
+
+// A promoted version's scores, as the backend stores them (app/model_actions.py).
+const BASE_SHA = 'a'.repeat(64);
+const promoted = (parent) => ({
+  id: 'yam-canopy-global-v2',
+  scores: {
+    iou: 0.898,
+    dice: 0.94,
+    coverMae: 3.31,
+    r2: 0.874,
+    method: 'Run tr_ab12, held-out test plots',
+    compared: {
+      testPlots: 42,
+      sites: ['Godet', 'Roujol A'],
+      parent,
+      base: { id: 'yam-canopy-unet-v1', label: 'Base v1', sha256: BASE_SHA, iou: 0.883, dice: 0.93, coverMae: 6.62, r2: 0.71 }
+    }
+  }
+});
+
+test('the comparison line names Base only when the parent is other weights', () => {
+  const fromV1 = promoted({ id: 'yam-canopy-global-v1', label: 'Global v1', sha256: BASE_SHA, iou: 0.883, coverMae: 6.62 });
+  assert.equal(
+    comparisonText(fromV1),
+    'On 42 held-out test plots (Godet, Roujol A): IoU 0.898 vs 0.883 for Global v1 · cover error 3.3 vs 6.6 points.'
+  );
+  const fromV2 = promoted({ id: 'yam-canopy-global-v2', label: 'Global v2', sha256: 'b'.repeat(64), iou: 0.898, coverMae: 3.31 });
+  fromV2.scores.iou = 0.912;
+  fromV2.scores.coverMae = 2.94;
+  assert.equal(
+    comparisonText(fromV2),
+    'On 42 held-out test plots (Godet, Roujol A): IoU 0.912 vs 0.898 for Global v2 and 0.883 for Base v1 · cover error 2.9 vs 3.3 points for Global v2 and 6.6 for Base v1.'
+  );
+});
+
+test('no comparison line without a stored comparison or a test plot', () => {
+  assert.equal(comparisonText({ scores: { iou: 0.7, method: 'Run tr_old, held-out test plots' } }), '', 'promoted before it was stored');
+  assert.equal(comparisonText({ scores: { iou: 0.68, r2: 0.91 } }), '');
+  assert.equal(comparisonText(undefined), '');
+  const empty = promoted({ id: 'yam-canopy-global-v1', label: 'Global v1', sha256: BASE_SHA });
+  empty.scores.compared.testPlots = 0;
+  assert.equal(comparisonText(empty), '');
+  const one = promoted({ id: 'yam-canopy-global-v1', label: 'Global v1', sha256: BASE_SHA, iou: null, coverMae: 1 });
+  one.scores.compared.testPlots = 1;
+  one.scores.compared.sites = [];
+  assert.equal(comparisonText(one), 'On 1 held-out test plot: IoU 0.898 vs — for Global v1 · cover error 3.3 vs 1.0 points.');
 });
 
 test('event actions in words', () => {

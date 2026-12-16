@@ -6,7 +6,11 @@ padding is cut off and it is resized back to the chip's own size, so every
 metric is at native resolution. Canopy is probability > 0.5, inside the plot.
 
 Per plot: IoU, Dice, and the true and predicted canopy cover in percent of the
-plot. Per site: the means, and the mean absolute cover error in points.
+plot. Per site: the means, the mean absolute cover error in points, and the
+R² of the predicted cover against the true cover. R² is 1 - SS_res / SS_tot
+over every test plot, like the cover error. It is None with fewer than
+R2_MIN_PLOTS plots, or when every plot has the same true cover (SS_tot is 0).
+R² is reported only; the decision does not use it.
 
 A plot whose label has no canopy (true cover 0) scores IoU and Dice 0 whatever
 a model predicts, so it would pull every model's means down alike and hide
@@ -37,6 +41,7 @@ THRESHOLD = 0.5
 ROLES = ("candidate", "parent", "base")
 NOT_ENOUGH = "not enough test plots yet"
 EPSILON = 1e-9  # so an IoU exactly at the tolerance passes despite float rounding
+R2_MIN_PLOTS = 5
 
 
 # ---------------------------------------------------------------------------
@@ -118,9 +123,22 @@ def is_empty_label(row: dict) -> bool:
     return next(row[role]["truePct"] for role in ROLES if role in row) == 0
 
 
+def cover_r2(metrics: list[dict]) -> float | None:
+    """R² of the predicted cover against the true cover, over every plot.
+    None with fewer than R2_MIN_PLOTS plots or with no spread in the true cover."""
+    if len(metrics) < R2_MIN_PLOTS:
+        return None
+    true = np.array([float(m["truePct"]) for m in metrics])
+    pred = np.array([float(m["predPct"]) for m in metrics])
+    ss_tot = float(((true - true.mean()) ** 2).sum())
+    if ss_tot <= EPSILON:  # the float mean of equal values is not always exact
+        return None
+    return 1.0 - float(((true - pred) ** 2).sum()) / ss_tot
+
+
 def _means(metrics: list[dict]) -> dict | None:
     """IoU and Dice over the plots with canopy in the label (None if there are
-    none), and the cover error over every plot."""
+    none), and the cover error and R² over every plot."""
     if not metrics:
         return None
     with_canopy = [m for m in metrics if m["truePct"] != 0]
@@ -128,6 +146,7 @@ def _means(metrics: list[dict]) -> dict | None:
         "iou": float(np.mean([m["iou"] for m in with_canopy])) if with_canopy else None,
         "dice": float(np.mean([m["dice"] for m in with_canopy])) if with_canopy else None,
         "coverMae": float(np.mean([abs(m["predPct"] - m["truePct"]) for m in metrics])),
+        "r2": cover_r2(metrics),
     }
 
 
@@ -138,6 +157,7 @@ def _rounded(means: dict | None) -> dict | None:
         "iou": None if means["iou"] is None else round(means["iou"], 3),
         "dice": None if means["dice"] is None else round(means["dice"], 3),
         "coverMae": round(means["coverMae"], 2),
+        "r2": None if means["r2"] is None else round(means["r2"], 3),
     }
 
 

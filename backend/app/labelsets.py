@@ -21,7 +21,8 @@ plotkeys.json is a file and not part of the record, because a set can hold
 thousands of plots and a Firestore document is at most 1 MiB.
 
 Duplicates (submissions only). An earlier submission counts while it is
-queued, running or complete and its review is pending or approved:
+queued, running or complete and its review is pending or approved. A denied
+or revoked submission does not count:
   - the API keeps only plots whose fingerprint (labels.plot_fingerprint) is new
   - this job also drops plots whose mask is the same as one already submitted
 Both are counted as "unchanged". Exports are never checked.
@@ -110,7 +111,7 @@ def is_busy(record: dict) -> bool:
 
 def counts_as_submitted(record: dict) -> bool:
     """An earlier submission that blocks the same plots: queued, running or
-    complete, and not denied (its review is pending or approved)."""
+    complete, and not denied or revoked (its review is pending or approved)."""
     record = settled(record)
     return (
         record.get("kind") == "submission"

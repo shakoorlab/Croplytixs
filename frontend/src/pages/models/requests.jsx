@@ -29,16 +29,36 @@ import ModelsTabs from 'sections/models/ModelsTabs';
 import { NESTED_PANEL_FRAMED } from 'sections/trials/surfaces';
 import { reviewLabel, setCountsText, statusLabel } from 'sections/trials/labelSetText';
 import { useIsModelManager } from 'api/modelOptions';
-import { approveModelRequest, denyModelRequest, downloadModelRequest, refreshModelRequests, useModelRequests } from 'api/labelSets';
+import {
+  approveModelRequest,
+  denyModelRequest,
+  downloadModelRequest,
+  refreshModelRequests,
+  revokeModelRequest,
+  useModelRequests
+} from 'api/labelSets';
 import formatRelative from 'utils/formatRelative';
 
 const FILTERS = [
   { value: 'pending', label: 'Pending' },
   { value: 'approved', label: 'Approved' },
   { value: 'denied', label: 'Denied' },
+  { value: 'revoked', label: 'Revoked' },
   { value: 'all', label: 'All' }
 ];
 const REASON_MAX = 500;
+
+// The two actions that need a reason: what the dialog says, and the call it makes.
+const REASON_ACTIONS = {
+  deny: { title: 'Deny request', help: 'The member sees this reason.', label: 'Deny', busyLabel: 'Denying…', call: denyModelRequest },
+  revoke: {
+    title: 'Revoke request',
+    help: 'Its plots leave the next training run and can be submitted again. Versions already trained keep them. The member sees this reason.',
+    label: 'Revoke',
+    busyLabel: 'Revoking…',
+    call: revokeModelRequest
+  }
+};
 
 function StateChip({ label, color }) {
   return <Chip size="small" label={label} sx={{ bgcolor: `${color}.lighter`, color: `${color}.main`, fontWeight: 500 }} />;
@@ -46,12 +66,13 @@ function StateChip({ label, color }) {
 
 StateChip.propTypes = { label: PropTypes.string.isRequired, color: PropTypes.string.isRequired };
 
-/** Asks for the reason a request is denied. The member sees it. */
-function DenyDialog({ request, busy, error, onClose, onDeny }) {
+/** Asks for the reason a request is denied or revoked. The member sees it. */
+function ReasonDialog({ open, kind, request, busy, error, onClose, onSubmit }) {
   const [reason, setReason] = useState('');
   useEffect(() => {
-    if (request) setReason('');
-  }, [request]);
+    if (open) setReason('');
+  }, [open]);
+  const text = REASON_ACTIONS[kind];
   const ready = reason.trim().length > 0 && reason.trim().length <= REASON_MAX && !busy;
   const close = () => {
     if (!busy) onClose();
@@ -59,31 +80,31 @@ function DenyDialog({ request, busy, error, onClose, onDeny }) {
 
   return (
     <Dialog
-      open={Boolean(request)}
+      open={open}
       onClose={close}
       maxWidth="xs"
       fullWidth
-      aria-labelledby="deny-dialog-title"
+      aria-labelledby="reason-dialog-title"
       slotProps={{
         paper: {
           component: 'form',
           noValidate: true,
           onSubmit: (event) => {
             event.preventDefault();
-            if (ready) onDeny(reason.trim());
+            if (ready) onSubmit(reason.trim());
           }
         }
       }}
     >
-      <DialogTitle id="deny-dialog-title">
+      <DialogTitle id="reason-dialog-title">
         <Typography variant="h4" component="span">
-          Deny request
+          {text.title}
         </Typography>
       </DialogTitle>
       <DialogContent>
         <Stack sx={{ gap: 2 }}>
           <Typography variant="body2" color="text.secondary">
-            {request?.trialName || request?.trialId}, submitted by {request?.createdBy}. The member sees this reason.
+            {request?.trialName || request?.trialId}, submitted by {request?.createdBy}. {text.help}
           </Typography>
           <TextField
             autoFocus
@@ -109,22 +130,24 @@ function DenyDialog({ request, busy, error, onClose, onDeny }) {
           Cancel
         </Button>
         <Button type="submit" variant="contained" color="error" disabled={!ready}>
-          {busy ? 'Denying…' : 'Deny'}
+          {busy ? text.busyLabel : text.label}
         </Button>
       </DialogActions>
     </Dialog>
   );
 }
 
-DenyDialog.propTypes = {
+ReasonDialog.propTypes = {
+  open: PropTypes.bool.isRequired,
+  kind: PropTypes.oneOf(['deny', 'revoke']).isRequired,
   request: PropTypes.object,
   busy: PropTypes.bool,
   error: PropTypes.string,
   onClose: PropTypes.func.isRequired,
-  onDeny: PropTypes.func.isRequired
+  onSubmit: PropTypes.func.isRequired
 };
 
-function RequestsTable({ rows, busy, onDownload, onApprove, onDeny }) {
+function RequestsTable({ rows, busy, onDownload, onApprove, onDeny, onRevoke }) {
   return (
     <TableContainer sx={(theme) => ({ ...NESTED_PANEL_FRAMED(theme), '& tbody tr:last-of-type td': { borderBottom: 0 } })}>
       <Table size="small">
@@ -146,6 +169,7 @@ function RequestsTable({ rows, busy, onDownload, onApprove, onDeny }) {
             const review = reviewLabel(row.review);
             const complete = row.status === 'complete';
             const pending = row.review?.state === 'pending';
+            const approved = row.review?.state === 'approved';
             return (
               <TableRow key={row.id}>
                 <TableCell>
@@ -200,6 +224,11 @@ function RequestsTable({ rows, busy, onDownload, onApprove, onDeny }) {
                     <Button size="small" color="error" disabled={!pending || Boolean(busy)} onClick={() => onDeny(row)}>
                       Deny
                     </Button>
+                    {approved && (
+                      <Button size="small" color="error" disabled={Boolean(busy)} onClick={() => onRevoke(row)}>
+                        Revoke
+                      </Button>
+                    )}
                   </Stack>
                 </TableCell>
               </TableRow>
@@ -216,24 +245,28 @@ RequestsTable.propTypes = {
   busy: PropTypes.string,
   onDownload: PropTypes.func.isRequired,
   onApprove: PropTypes.func.isRequired,
-  onDeny: PropTypes.func.isRequired
+  onDeny: PropTypes.func.isRequired,
+  onRevoke: PropTypes.func.isRequired
 };
 
 // ==============================|| MODELS - REQUESTS ||============================== //
 
 /**
  * The Model manager's queue: submissions of plots for the Global model, from
- * every account. Download one to check it, then approve or deny it. Members
- * who open this page see a short refusal; the API refuses them too.
+ * every account. Download one to check it, then approve or deny it. An
+ * approved one can be revoked later; the server refuses that while a training
+ * run is working. Members who open this page see a short refusal; the API
+ * refuses them too.
  */
 export default function ModelRequests() {
   const { isManager, isLoading: roleLoading } = useIsModelManager();
   const [state, setState] = useState('pending');
   const { data: rows, error, isLoading } = useModelRequests(state, isManager);
-  const [busy, setBusy] = useState(null); // 'download:<id>' | 'approve:<id>' | 'deny'
+  const [busy, setBusy] = useState(null); // 'download:<id>' | 'approve:<id>' | 'reason'
   const [notice, setNotice] = useState(null);
-  const [denying, setDenying] = useState(null);
-  const [denyError, setDenyError] = useState(null);
+  // The reason dialog. It keeps its kind and row while it closes, so its text does not change as it fades.
+  const [asking, setAsking] = useState({ open: false, kind: 'deny', request: null });
+  const [reasonError, setReasonError] = useState(null);
 
   const run = async (key, action) => {
     setBusy(key);
@@ -247,15 +280,21 @@ export default function ModelRequests() {
     }
   };
 
-  const deny = async (reason) => {
-    setBusy('deny');
-    setDenyError(null);
+  const ask = (kind, row) => {
+    setReasonError(null);
+    setAsking({ open: true, kind, request: row });
+  };
+  const closeAsking = () => setAsking((current) => ({ ...current, open: false }));
+
+  const submitReason = async (reason) => {
+    setBusy('reason');
+    setReasonError(null);
     try {
-      await denyModelRequest(denying.id, reason);
-      setDenying(null);
+      await REASON_ACTIONS[asking.kind].call(asking.request.id, reason);
+      closeAsking();
       await refreshModelRequests();
     } catch (err) {
-      setDenyError(err.message);
+      setReasonError(err.message);
     } finally {
       setBusy(null);
     }
@@ -312,10 +351,8 @@ export default function ModelRequests() {
                 await refreshModelRequests();
               })
             }
-            onDeny={(row) => {
-              setDenyError(null);
-              setDenying(row);
-            }}
+            onDeny={(row) => ask('deny', row)}
+            onRevoke={(row) => ask('revoke', row)}
           />
         )}
       </Stack>
@@ -329,7 +366,7 @@ export default function ModelRequests() {
       <Grid size={12}>
         <ModelsTabs current="requests">{body}</ModelsTabs>
       </Grid>
-      <DenyDialog request={denying} busy={busy === 'deny'} error={denyError} onClose={() => setDenying(null)} onDeny={deny} />
+      <ReasonDialog {...asking} busy={busy === 'reason'} error={reasonError} onClose={closeAsking} onSubmit={submitReason} />
     </Grid>
   );
 }

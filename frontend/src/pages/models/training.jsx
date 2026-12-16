@@ -73,7 +73,8 @@ const RUN_ACTIONS = {
 const METRICS = [
   { key: 'iou', label: 'IoU', digits: 3 },
   { key: 'dice', label: 'Dice', digits: 3 },
-  { key: 'coverMae', label: 'Cover MAE', digits: 1 }
+  { key: 'coverMae', label: 'Cover MAE', digits: 1 },
+  { key: 'r2', label: 'R²', digits: 2 }
 ];
 const groupStart = { borderLeft: '1px solid', borderLeftColor: 'divider' };
 
@@ -295,8 +296,8 @@ function SiteTable({ report, counts }) {
         </Table>
       </TableContainer>
       <Typography variant="caption" color="text.secondary">
-        A site is counted in the check when it has enough test plots with canopy. IoU and Dice leave out empty-label plots; Cover MAE uses
-        every test plot.
+        A site is counted in the check when it has enough test plots with canopy. IoU and Dice leave out empty-label plots; Cover MAE and R²
+        use every test plot. R² needs at least 5 test plots. The check uses IoU only.
       </Typography>
     </Stack>
   );

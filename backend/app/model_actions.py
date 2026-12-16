@@ -288,9 +288,32 @@ def plan_promote(run_id: str, repo: Repo, store: ObjectStore, by: str) -> Plan:
     return plan
 
 
+def _scored(spec_id: str, label: str, sha256: str | None, means: dict | None) -> dict:
+    means = means or {}
+    return {"id": spec_id, "label": label, "sha256": sha256, **{k: means.get(k) for k in ("iou", "dice", "coverMae", "r2")}}
+
+
+def _compared(run: dict, parent: ModelSpec) -> dict:
+    """The run's test plots scored by the candidate's parent and by Base, so a
+    card can compare the version with them on the same plots. `sites` are the
+    sites with at least one test plot: the plots the overall means are over.
+    The run always scores against Base v1 (app/training/runs.py)."""
+    report = run.get("report") or {}
+    overall = report.get("overall") or {}
+    base = MODELS[BASE_V1_ID]
+    return {
+        "testPlots": int(overall.get("testPlots") or 0),
+        "sites": [s["site"] for s in report.get("sites") or [] if s.get("testPlots")],
+        "parent": _scored(parent.id, parent.label, (run.get("parent") or {}).get("sha256") or parent.sha256, overall.get("parent")),
+        "base": _scored(base.id, base.label, base.sha256, overall.get("base")),
+    }
+
+
 def _version_doc(run: dict, number: int, parent: ModelSpec, key: str, by: str, now: str) -> dict:
     """models/{id} for a promoted run: ModelSpec's fields, as Global v1 has
-    them, plus who made it and when."""
+    them, plus who made it and when. The scores are the candidate's on the
+    run's held-out test plots; `scores.compared` holds the parent's and Base's
+    on the same plots. A run made before R² was scored gives r2 None."""
     v1 = MODELS[GLOBAL_V1_ID]
     counts = run.get("counts") or {}
     train = counts.get("train") or {}
@@ -317,7 +340,9 @@ def _version_doc(run: dict, number: int, parent: ModelSpec, key: str, by: str, n
             "iou": overall.get("iou"),
             "dice": overall.get("dice"),
             "coverMae": overall.get("coverMae"),
+            "r2": overall.get("r2"),
             "method": f"Run {run_id}, held-out test plots",
+            "compared": _compared(run, parent),
         },
         "family": "global",
         "number": number,

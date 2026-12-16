@@ -98,12 +98,53 @@ export function progressText(run) {
   return '';
 }
 
-/** Where a model came from: "Copy of Base v1." for Global v1, "Made from Global v1. Run tr_x." for a later version. */
+/**
+ * Where a model came from: "Made from Global v1. Run tr_x." for a promoted
+ * version. Empty for Global v1: its Trained on line already says it is a copy of Base v1.
+ */
 export function parentText(model, parentLabel) {
   if (!model?.parent) return '';
+  if (model.family === 'global' && (model.number || 1) < 2) return '';
   const name = parentLabel || model.parent;
-  if (model.family === 'global' && (model.number || 1) < 2) return `Copy of ${name}.`;
   return model.run_id ? `Made from ${name}. Run ${model.run_id}.` : `Made from ${name}.`;
+}
+
+// Base v1 and Global v1 are defined in the backend's code (app/model_registry.py), with the lab's scores.
+const BASE_V1_ID = 'yam-canopy-unet-v1';
+const GLOBAL_V1_ID = 'yam-canopy-global-v1';
+const FIXED_SCORES = {
+  [BASE_V1_ID]: 'Scores: 5-fold cross-validation, out of fold, on the 75 Roujol A plots (lab handoff).',
+  [GLOBAL_V1_ID]: 'Scores: same as Base v1 (5-fold cross-validation on Roujol A).'
+};
+
+/** Where a card's scores come from. Empty when the model does not say. */
+export function scoresText(model) {
+  if (FIXED_SCORES[model?.id]) return FIXED_SCORES[model.id];
+  const method = model?.scores?.method;
+  return method ? `Scores: ${method}.` : '';
+}
+
+/**
+ * One line that compares a promoted Global version with its parent on the
+ * same held-out test plots (scores.compared). Base is added only when the
+ * parent is other weights than Base's: the same weights would only repeat the
+ * parent's figures. Empty when there is no comparison (versions promoted
+ * before it was stored) or no test plot.
+ */
+export function comparisonText(model) {
+  const scores = model?.scores || {};
+  const compared = scores.compared;
+  if (!(compared?.testPlots > 0)) return '';
+  const parent = compared.parent || {};
+  const base = compared.base;
+  const parentName = parent.label || parent.id || 'the parent';
+  const sites = compared.sites?.length ? ` (${compared.sites.join(', ')})` : '';
+  const head = `On ${plural(compared.testPlots, 'held-out test plot')}${sites}:`;
+  const iou = `IoU ${fmt(scores.iou, 3)} vs ${fmt(parent.iou, 3)} for ${parentName}`;
+  const cover = `cover error ${fmt(scores.coverMae, 1)} vs ${fmt(parent.coverMae, 1)} points`;
+  if (!base || base.sha256 === parent.sha256) return `${head} ${iou} · ${cover}.`;
+  const baseName = base.label || base.id;
+  return `${head} ${iou} and ${fmt(base.iou, 3)} for ${baseName} · ${cover} for ${parentName} and ${fmt(base.coverMae, 1)} for ${baseName}.`;
 }
 
 const EVENT_ACTIONS = {

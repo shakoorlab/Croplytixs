@@ -67,6 +67,12 @@ test('status, review and kind labels', () => {
   assert.deepEqual(statusLabel('failed'), { label: 'Failed', color: 'error' });
   assert.deepEqual(reviewLabel({ state: 'denied', reason: 'Blurry.' }), { label: 'Denied', color: 'error', reason: 'Blurry.' });
   assert.deepEqual(reviewLabel({ state: 'approved', reason: 'ignored' }), { label: 'Approved', color: 'success', reason: '' });
+  assert.deepEqual(reviewLabel({ state: 'revoked', reason: 'The plot ids were shifted.', approvedBy: 'm@example.com' }), {
+    label: 'Revoked',
+    color: 'secondary',
+    reason: 'The plot ids were shifted.'
+  });
+  assert.deepEqual(reviewLabel({ state: 'revoked' }), { label: 'Revoked', color: 'secondary', reason: '' });
   assert.equal(reviewLabel(undefined), null);
   assert.equal(kindLabel('submission'), 'Global submission');
   assert.equal(kindLabel('export'), 'Export');

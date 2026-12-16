@@ -17,7 +17,7 @@ import Typography from '@mui/material/Typography';
 import ActionDialog, { useActionDialog } from 'sections/models/ActionDialog';
 import ModelsHeader from 'sections/models/ModelsHeader';
 import ModelsTabs from 'sections/models/ModelsTabs';
-import { coverMaeOf, parentText } from 'sections/models/trainingText';
+import { comparisonText, coverMaeOf, parentText, scoresText } from 'sections/models/trainingText';
 import { NESTED_PANEL_FRAMED } from 'sections/trials/surfaces';
 import { modelHelp } from 'sections/trials/modelChoice';
 import { useIsModelManager, useModelOptions } from 'api/modelOptions';
@@ -91,6 +91,8 @@ function ModelCard({ model, parent, onAction }) {
   const scores = model.scores || {};
   const coverMae = coverMaeOf(scores);
   const origin = parentText(model, parent?.label);
+  const method = scoresText(model);
+  const comparison = comparisonText(model);
   const archived = model.state === 'archived';
   return (
     <Box sx={(theme) => ({ ...NESTED_PANEL_FRAMED(theme), p: 2.5, ...(archived && { opacity: 0.6 }) })}>
@@ -136,11 +138,12 @@ function ModelCard({ model, parent, onAction }) {
           <Score label="Cover MAE" value={coverMae === null ? '—' : `${coverMae.toFixed(1)} pts`} />
           <Score label="R²" value={fixed(scores.r2, 2)} />
         </Stack>
-        {scores.method && (
+        {method && (
           <Typography variant="caption" color="text.secondary">
-            Scores: {scores.method}.
+            {method}
           </Typography>
         )}
+        {comparison && <Typography variant="body2">{comparison}</Typography>}
       </Stack>
     </Box>
   );
@@ -152,7 +155,9 @@ ModelCard.propTypes = { model: PropTypes.object.isRequired, parent: PropTypes.ob
 
 /**
  * The models a flight can be processed with (GET /api/models): what each one
- * is, what it was trained on and how well it scores.
+ * is, what it was trained on and how well it scores. The scores come from
+ * different tests, so a promoted Global version also has a line that compares
+ * it with its parent on the same held-out test plots.
  *
  * A Model manager sees every version, archived ones too (GET /api/models/all),
  * and a ⋯ menu on each Global card. Every item opens the confirm dialog, whose
@@ -190,6 +195,9 @@ export default function ModelRegistry() {
       <Grid size={12}>
         <ModelsTabs current="registry">
           <Stack sx={{ gap: 2 }}>
+            <Typography variant="body2" color="text.secondary">
+              Scores come from different tests. To see if a Global version is better, read the comparison line under its scores.
+            </Typography>
             {isLoading && <LinearProgress />}
             {notice && (
               <Alert severity="success" variant="outlined" onClose={() => setNotice(null)}>

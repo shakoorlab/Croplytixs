@@ -112,10 +112,11 @@ def make_pool(repo, store, weight=2.0, share=0.5):
 
 # ---- which sets ----------------------------------------------------------------------
 def test_only_complete_approved_submissions_to_global_are_used(repo, store):
-    train = plot_ids("train", 6)
+    train = plot_ids("train", 7)
     add_set(repo, store, "ls_ok", [row(train[0], "corrected")])
     add_set(repo, store, "ls_pending", [row(train[1])], review="pending")
     add_set(repo, store, "ls_denied", [row(train[2])], review="denied")
+    add_set(repo, store, "ls_revoked", [row(train[6])], review="revoked")
     add_set(repo, store, "ls_failed", [row(train[3])], status="failed")
     add_set(repo, store, "ls_other", [row(train[4])], target="another-model")
     add_set(repo, store, "ls_export", [row(train[5])], kind="export")

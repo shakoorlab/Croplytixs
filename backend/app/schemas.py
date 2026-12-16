@@ -278,6 +278,11 @@ class DenyRequest(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
+class RevokeRequest(DenyRequest):
+    """POST /model-requests/{id}/revoke: why an approved submission is no
+    longer used. The same rules as a denial; the member sees this text."""
+
+
 class ModelRunCreate(BaseModel):
     """POST /model-runs (app/training): starts a training run. `note` is the
     Model manager's own reminder of why; it changes nothing in the run."""

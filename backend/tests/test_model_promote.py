@@ -19,7 +19,7 @@ from app import auth, model_actions
 from app.db import utcnow
 from app.main import app
 from app.model_actions import ForwardStream, copy_object
-from app.model_registry import GLOBAL_V1_ID, current_global, resolve
+from app.model_registry import BASE_V1_ID, GLOBAL_V1_ID, current_global, resolve
 from app.storage import UnsafeDelete, check_model_prefix, check_run_prefix
 from app.training import runs
 from tests.test_model_requests import MANAGER
@@ -73,6 +73,25 @@ def promote(repo, store, run_id=None) -> str:
     return current_global(repo).id
 
 
+# A report as the job writes it now: R², and the parent's and Base's figures on the same test plots.
+SCORED_REPORT = {
+    "passes": True,
+    "reason": "The IoU held at the counted site.",
+    "sites": [
+        {"site": "Bouaké", "trainPlots": 8, "testPlots": 0, "emptyLabelPlots": 0, "counted": False, "candidate": None, "parent": None, "base": None},
+        {"site": "Godet", "trainPlots": 30, "testPlots": 20, "emptyLabelPlots": 1, "counted": True},
+        {"site": "Roujol A", "trainPlots": 9, "testPlots": 4, "emptyLabelPlots": 0, "counted": False},
+    ],
+    "overall": {
+        "testPlots": 24,
+        "emptyLabelPlots": 1,
+        "candidate": {"iou": 0.898, "dice": 0.94, "coverMae": 3.31, "r2": 0.874},
+        "parent": {"iou": 0.883, "dice": 0.93, "coverMae": 6.62, "r2": 0.71},
+        "base": {"iou": 0.883, "dice": 0.93, "coverMae": 6.62, "r2": 0.71},
+    },
+}
+
+
 def url(run_id, action=""):
     return f"/api/model-runs/{run_id}" + (f"/{action}" if action else "")
 
@@ -113,7 +132,8 @@ def test_promote_makes_global_v2_current(manager, repo, store):
     assert "weights_key" not in v2
     assert v2["label"] == "Global v2" and v2["number"] == 2 and v2["version"] == "2" and v2["parent"] == GLOBAL_V1_ID
     assert v2["run_id"] == run_id and v2["state"] == "active" and v2["family"] == "global" and v2["scope"] == "global"
-    assert v2["scores"] == {"iou": 0.712, "dice": 0.8, "coverMae": 4.25, "method": f"Run {run_id}, held-out test plots"}
+    scores = {k: v2["scores"][k] for k in ("iou", "dice", "coverMae", "r2", "method")}
+    assert scores == {"iou": 0.712, "dice": 0.8, "coverMae": 4.25, "r2": None, "method": f"Run {run_id}, held-out test plots"}, "a run scored before R² gives r2 None"
     assert v2["trained_on"] == f"Run {run_id}: 32 training plots (10 corrected, 22 accepted) from 2 approved submissions."
     assert resolve(V2, repo).sha256 == repo.get_training_run(run_id)["candidate"]["sha256"]
     assert current_global(repo).id == V2
@@ -129,6 +149,35 @@ def test_promote_makes_global_v2_current(manager, repo, store):
     assert len(events) == 1 and events[0]["action"] == "promote" and events[0]["target"] == run_id and events[0]["changes"] == body["changes"]
     assert store.exists(f"models/global/candidates/{run_id}/model.pt"), "the candidate stays with its run"
 
+
+def test_promote_stores_r2_and_the_comparison_on_the_same_test_plots(manager, repo, store):
+    run_id = complete_run(repo, store, report=copy.deepcopy(SCORED_REPORT))
+    assert manager.post(url(run_id, "promote")).status_code == 200
+    v2 = next(m for m in manager.get("/api/models").json() if m["id"] == V2)
+    base = resolve(BASE_V1_ID)
+    old = {"iou": 0.883, "dice": 0.93, "coverMae": 6.62, "r2": 0.71}
+    assert v2["scores"] == {
+        "iou": 0.898,
+        "dice": 0.94,
+        "coverMae": 3.31,
+        "r2": 0.874,
+        "method": f"Run {run_id}, held-out test plots",
+        "compared": {
+            "testPlots": 24,
+            "sites": ["Godet", "Roujol A"],  # every site with test plots, counted or not; Bouaké has none
+            "parent": {"id": GLOBAL_V1_ID, "label": "Global v1", "sha256": base.sha256, **old},
+            "base": {"id": BASE_V1_ID, "label": "Base v1", "sha256": base.sha256, **old},
+        },
+    }
+    assert resolve(V2, repo).scores == v2["scores"], "the stored version keeps the same scores"
+
+    # Global v3 starts from Global v2: other weights than Base's, so the card names Base too.
+    run3 = complete_run(repo, store, report=copy.deepcopy(SCORED_REPORT))
+    assert manager.post(url(run3, "promote")).status_code == 200
+    v3 = next(m for m in manager.get("/api/models").json() if m["id"] == "yam-canopy-global-v3")
+    compared = v3["scores"]["compared"]
+    assert compared["parent"]["id"] == V2 and compared["parent"]["label"] == "Global v2"
+    assert compared["parent"]["sha256"] == resolve(V2, repo).sha256 != compared["base"]["sha256"] == base.sha256
 
 def test_promote_writes_the_decision_before_the_config(manager, repo, store, monkeypatch):
     order = []
