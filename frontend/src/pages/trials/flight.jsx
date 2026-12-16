@@ -39,6 +39,7 @@ import { stepPlot } from 'sections/trials/overlayGeometry';
 import { arrowStep, scrollWithin } from 'sections/trials/plotSteps';
 import { NESTED_PANEL_FRAMED } from 'sections/trials/surfaces';
 import { useFlight, useFlightResults, useRoster, useTrial } from 'api/trials';
+import { dayOf, firstFlightDate } from 'api/traits';
 import { sourceLabel } from 'sections/trials/RunsTable';
 import formatRelative from 'utils/formatRelative';
 import { useLocalStorage } from 'hooks/useLocalStorage';
@@ -524,6 +525,7 @@ export default function FlightDetail() {
                 <FlightSummary
                   trialId={trialId}
                   flight={flight}
+                  day={dayOf(flight.flightDate, firstFlightDate(flights))}
                   onChanged={mutate}
                   onUploadCancelled={() => navigate(`/trials/${trialId}`, { replace: true })}
                 />

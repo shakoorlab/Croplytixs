@@ -55,7 +55,7 @@ def spec(weights, monkeypatch):
         bands="RGB",
         trained_on="nothing",
     )
-    monkeypatch.setattr(process_module, "resolve", lambda model_id: s)
+    monkeypatch.setattr(process_module, "resolve", lambda model_id, repo=None: s)
     process_module._MODELS.clear()
     return s
 
@@ -309,7 +309,7 @@ def test_process_with_global_records_global_v1(client, repo, store, tmp_path, tr
     from tests.conftest import TEST_USER
 
     sha = hashlib.sha256(weights.read_bytes()).hexdigest()
-    monkeypatch.setattr(process_module, "resolve", lambda model_id: replace(MODELS[model_id], sha256=sha, weights_key="models/test/weights.pt"))
+    monkeypatch.setattr(process_module, "resolve", lambda model_id, repo=None: replace(MODELS[model_id], sha256=sha, weights_key="models/test/weights.pt"))
     process_module._MODELS.clear()
     monkeypatch.setattr(settings, "PROCESS_RUNNER", "inline")
     test_spec = replace(MODELS["yam-canopy-global-v1"], sha256=sha, weights_key="models/test/weights.pt")

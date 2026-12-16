@@ -13,11 +13,12 @@ const FlightDateSetup = Loadable(lazy(() => import('pages/trials/flight-date-set
 const FlightDetail = Loadable(lazy(() => import('pages/trials/flight')));
 const TrialReview = Loadable(lazy(() => import('pages/trials/review')));
 const TrialTraits = Loadable(lazy(() => import('pages/trials/traits')));
+const TrialCompare = Loadable(lazy(() => import('pages/trials/compare')));
 
 // render - models (back-of-house)
 const ModelRegistry = Loadable(lazy(() => import('pages/models/registry')));
+const ModelTraining = Loadable(lazy(() => import('pages/models/training')));
 const ModelRequests = Loadable(lazy(() => import('pages/models/requests')));
-// Label pool, training runs and benchmark are on hold: their pages are kept, not routed.
 
 // ==============================|| MAIN ROUTING ||============================== //
 
@@ -67,6 +68,10 @@ const MainRoutes = {
         {
           path: ':trialId/traits',
           element: <TrialTraits />
+        },
+        {
+          path: ':trialId/compare',
+          element: <TrialCompare />
         }
       ]
     },
@@ -78,6 +83,10 @@ const MainRoutes = {
         {
           index: true,
           element: <ModelRegistry />
+        },
+        {
+          path: 'training',
+          element: <ModelTraining />
         },
         {
           path: 'requests',

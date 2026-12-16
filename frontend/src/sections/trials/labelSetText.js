@@ -85,14 +85,18 @@ export function statusLabel(status) {
 const REVIEW = {
   pending: { label: 'Pending', color: 'warning' },
   approved: { label: 'Approved', color: 'success' },
-  denied: { label: 'Denied', color: 'error' }
+  denied: { label: 'Denied', color: 'error' },
+  revoked: { label: 'Revoked', color: 'secondary' }
 };
 
-/** How a submission's review reads, with the reason when it was denied. */
+// A Model manager writes a reason when a submission is denied or revoked; the member sees it.
+const WITH_REASON = ['denied', 'revoked'];
+
+/** How a submission's review reads, with the reason when it was denied or revoked. */
 export function reviewLabel(review) {
   const known = REVIEW[review?.state];
   if (!known) return null;
-  return { ...known, reason: review.state === 'denied' ? review.reason || '' : '' };
+  return { ...known, reason: WITH_REASON.includes(review.state) ? review.reason || '' : '' };
 }
 
 export const kindLabel = (kind) => (kind === 'submission' ? 'Global submission' : 'Export');

@@ -15,6 +15,7 @@ import { useModelRequests } from 'api/labelSets';
 
 export const MODEL_TABS = [
   { key: 'registry', label: 'Registry', path: '' },
+  { key: 'training', label: 'Training', path: '/training', managerOnly: true },
   { key: 'requests', label: 'Requests', path: '/requests', managerOnly: true }
 ];
 
@@ -26,7 +27,8 @@ export const MODEL_TABS = [
  * not a tab inside a trial: training data is cross-trial by nature, and a
  * "retrain" button next to a breeder's export button invites accidents.
  *
- * Requests is shown to a Model manager only, with the pending count as a badge.
+ * Training and Requests are shown to a Model manager only. Requests has the
+ * pending count as a badge.
  */
 export default function ModelsTabs({ current = 'registry', disableGutters = false, children }) {
   const navigate = useNavigate();
@@ -35,7 +37,7 @@ export default function ModelsTabs({ current = 'registry', disableGutters = fals
   const tabs = MODEL_TABS.filter((tab) => !tab.managerOnly || isManager);
   const counts = { requests: Array.isArray(pending) ? pending.length : 0 };
   const found = tabs.findIndex((tab) => tab.key === current);
-  // A member on /models/requests: no tab is selected.
+  // A member on /models/training or /models/requests: no tab is selected.
   const index = found >= 0 ? found : false;
 
   return (
@@ -96,7 +98,7 @@ export default function ModelsTabs({ current = 'registry', disableGutters = fals
 }
 
 ModelsTabs.propTypes = {
-  current: PropTypes.oneOf(['registry', 'requests']),
+  current: PropTypes.oneOf(['registry', 'training', 'requests']),
   disableGutters: PropTypes.bool,
   children: PropTypes.node
 };

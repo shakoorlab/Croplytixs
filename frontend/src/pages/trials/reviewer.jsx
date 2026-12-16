@@ -16,7 +16,7 @@ import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Alert from '@mui/material/Alert';
 
 // project imports
-import { FLAG_LABELS, useTrialResults } from 'api/results';
+import { FLAG_LABELS, SHOW_AUDIT, useTrialResults } from 'api/results';
 import { useFlightMap } from 'api/map';
 import { useDecide } from 'api/decisions';
 import { useCorrections, useSaveCorrections } from 'api/corrections';
@@ -41,7 +41,14 @@ import AppstoreOutlined from '@ant-design/icons/AppstoreOutlined';
 const mono = { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' };
 const NONE = [];
 const OPACITIES = [0.2, 0.4, 0.6, 0.8, 1];
-const QUEUE_LABELS = { queue: 'flagged + audit', flagged: 'flagged', audit: 'audit sample', reviewed: 'reviewed', all: 'all plots' };
+// Future update: the audit sample queue is offered when SHOW_AUDIT is true (api/results.js).
+const QUEUE_LABELS = {
+  queue: 'needs review',
+  flagged: 'flagged',
+  ...(SHOW_AUDIT && { audit: 'audit sample' }),
+  reviewed: 'reviewed',
+  all: 'all plots'
+};
 
 const DECIDED = { accepted: 'Accepted', rejected: 'Rejected' };
 // Brush widths, cm across: from a leaf's edge to a weed patch.
@@ -133,7 +140,9 @@ export default function Reviewer() {
   const [sessionEdits, setSessionEdits] = useState({});
 
   const flightId = params.get('flight') || anchorId;
-  const mode = params.get('queue') || 'queue';
+  // An old link to the audit sample opens the Needs review queue while the sample is hidden.
+  const asked = params.get('queue') || 'queue';
+  const mode = asked === 'audit' && !SHOW_AUDIT ? 'queue' : asked;
   // Only once its plots have arrived: the queue below is frozen the first time
   // there is a flight, so freezing it before the plots load would leave it empty.
   // A flight being recomputed keeps its current result until the new one is in.

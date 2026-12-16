@@ -14,7 +14,8 @@ import MainCard from 'components/MainCard';
 const TABS = [
   { key: 'flights', label: 'Flights', path: '' },
   { key: 'review', label: 'Review', path: '/review' },
-  { key: 'traits', label: 'Traits', path: '/traits' }
+  { key: 'traits', label: 'Traits', path: '/traits' },
+  { key: 'compare', label: 'Compare', path: '/compare' }
 ];
 
 // ==============================|| TRIALS - WORKSPACE TABS ||============================== //
@@ -102,7 +103,7 @@ export default function TrialTabs({ trialId, current = 'flights', flagged = 0, d
 
 TrialTabs.propTypes = {
   trialId: PropTypes.string.isRequired,
-  current: PropTypes.oneOf(['flights', 'review', 'traits']),
+  current: PropTypes.oneOf(['flights', 'review', 'traits', 'compare']),
   flagged: PropTypes.number,
   disableGutters: PropTypes.bool,
   children: PropTypes.node

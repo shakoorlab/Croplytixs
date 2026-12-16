@@ -7,6 +7,12 @@ check it, and approves or denies it. Approving or denying writes only the
 set's `review`; its files never change. A denied submission no longer blocks
 the same plots from being submitted again.
 
+The manager can also revoke an approved submission, with a reason. Its plots
+leave the next training run (the pool reads approved sets only) and can be
+submitted again. Runs already made keep them in their snapshots. Revoke is
+refused while a training run is working, because the job reads the pool when
+it starts and the run must not change under it.
+
 Every route needs the Model manager role (auth.require_model_manager); a
 member gets 403. Rows never carry the account id or the set's files.
 """
@@ -21,15 +27,17 @@ from .. import labelsets
 from ..auth import User, require_model_manager
 from ..db import Repo, utcnow
 from ..deps import get_repo, get_store
-from ..schemas import DenyRequest
+from ..schemas import DenyRequest, RevokeRequest
 from ..storage import ObjectStore, SigningUnavailable
+from ..training import runs
 
 log = logging.getLogger("croplytix.model_requests")
 
 router = APIRouter(prefix="/model-requests", tags=["model requests"])
 
 DOWNLOAD_SECONDS = 15 * 60
-STATES = ("pending", "approved", "denied")
+STATES = ("pending", "approved", "denied", "revoked")
+RUN_WORKING = "A training run is working. Revoke after it finishes."
 
 
 def _require_submission(set_id: str, repo: Repo) -> dict:
@@ -98,7 +106,7 @@ def _row(record: dict, reader: _Reader) -> dict:
 
 @router.get("")
 def list_requests(
-    state: str = Query("pending", pattern="^(pending|approved|denied|all)$"),
+    state: str = Query("pending", pattern="^(pending|approved|denied|revoked|all)$"),
     user: User = Depends(require_model_manager),
     repo: Repo = Depends(get_repo),
 ):
@@ -155,4 +163,29 @@ def deny_request(set_id: str, body: DenyRequest, user: User = Depends(require_mo
     fields = {"review": {"state": "denied", "by": user.email or user.uid, "at": utcnow(), "reason": body.reason}}
     repo.update_label_set(set_id, fields)
     log.info("request %s denied by %s", set_id, fields["review"]["by"])
+    return _row({**record, **fields}, _Reader(repo))
+
+
+@router.post("/{set_id}/revoke")
+def revoke_request(set_id: str, body: RevokeRequest, user: User = Depends(require_model_manager), repo: Repo = Depends(get_repo)):
+    """Revoke an approved submission, with the reason the member will see.
+    Who approved it and when stay on the review. Its files are kept."""
+    record = _require_submission(set_id, repo)
+    review = record.get("review") or {}
+    if review.get("state") != "approved":
+        raise HTTPException(409, f"Only an approved request can be revoked. This one is {review.get('state')}.")
+    if any(runs.is_active(run) for run in repo.list_training_runs()):
+        raise HTTPException(409, RUN_WORKING)
+    fields = {
+        "review": {
+            "state": "revoked",
+            "by": user.email or user.uid,
+            "at": utcnow(),
+            "reason": body.reason,
+            "approvedBy": review.get("by"),
+            "approvedAt": review.get("at"),
+        }
+    }
+    repo.update_label_set(set_id, fields)
+    log.info("request %s revoked by %s", set_id, fields["review"]["by"])
     return _row({**record, **fields}, _Reader(repo))

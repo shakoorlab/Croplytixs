@@ -74,7 +74,7 @@ export async function downloadLabelSet(trialId, setId) {
 
 export const modelRequestsKey = (state) => `/api/model-requests?state=${state}`;
 
-/** Submissions of every account by review state: 'pending', 'approved', 'denied' or 'all'. `enabled` false fetches nothing. */
+/** Submissions of every account by review state: 'pending', 'approved', 'denied', 'revoked' or 'all'. `enabled` false fetches nothing. */
 export function useModelRequests(state, enabled = true) {
   return useSWR(enabled ? modelRequestsKey(state) : null, fetcher, opts);
 }
@@ -96,4 +96,9 @@ export function approveModelRequest(setId) {
 /** `reason` is required (1 to 500 characters); the member sees it. */
 export function denyModelRequest(setId, reason) {
   return apiFetch(`/api/model-requests/${setId}/deny`, { method: 'POST', json: { reason } });
+}
+
+/** Revoke an approved request. `reason` is required (1 to 500 characters); the member sees it. 409 while a training run is working. */
+export function revokeModelRequest(setId, reason) {
+  return apiFetch(`/api/model-requests/${setId}/revoke`, { method: 'POST', json: { reason } });
 }

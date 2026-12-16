@@ -284,7 +284,7 @@ def create_flight(
     spec = None
     if body.meta.modelId:
         try:
-            spec = resolve(body.meta.modelId)
+            spec = resolve(body.meta.modelId, repo)
         except UnknownModel as exc:
             raise HTTPException(422, str(exc)) from exc
 
@@ -502,7 +502,7 @@ def process(
     if state in ("queued", "running") and not force:
         raise HTTPException(409, f"Processing is already {state}. Add ?force=true if it is stuck.")
     try:
-        spec = resolve((body.modelId if body else None) or None)
+        spec = resolve((body.modelId if body else None) or None, repo)
     except UnknownModel as exc:
         raise HTTPException(422, str(exc)) from exc
     flight.update(queue_processing(flight, repo, spec.id))

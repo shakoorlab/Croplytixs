@@ -34,7 +34,7 @@ const COLUMNS = [
     label: 'Days to 50 %',
     align: 'right',
     get: (row) => row.traits.daysTo50,
-    help: 'First date the curve crosses 50 % cover, interpolated. Blank if it never gets there.'
+    help: "Days from the trial's first flight until the curve crosses 50 % cover, interpolated. Blank if it never gets there."
   },
   {
     key: 'auc',
@@ -50,7 +50,7 @@ const COLUMNS = [
     get: (row) => row.traits.maxRate,
     help: 'Steepest rise between two consecutive dates, in cover points per day.'
   },
-  { key: 'coverAt', label: 'Cover @ DAP', align: 'right', get: (row) => row.traits.coverAt },
+  { key: 'coverAt', label: 'Cover @ day', align: 'right', get: (row) => row.traits.coverAt },
   { key: 'finalCover', label: 'Final cover', align: 'right', get: (row) => row.traits.finalCover }
 ];
 
@@ -58,7 +58,7 @@ const fmt = (value, digits = 1) => (value == null ? '—' : Number(value).toFixe
 
 // ==============================|| TRAITS - TABLE ||============================== //
 
-export default function TraitsTable({ genotypes, targetDap, selected = [], onToggle, filter = '' }) {
+export default function TraitsTable({ genotypes, targetDay, selected = [], onToggle, filter = '' }) {
   const [orderBy, setOrderBy] = useState('rank');
   const [direction, setDirection] = useState('asc');
 
@@ -101,7 +101,7 @@ export default function TraitsTable({ genotypes, targetDap, selected = [], onTog
                     direction={orderBy === column.key ? direction : 'asc'}
                     onClick={() => sortBy(column.key)}
                   >
-                    {column.key === 'coverAt' ? `Cover @ ${targetDap} DAP` : column.label}
+                    {column.key === 'coverAt' ? `Cover @ day ${targetDay}` : column.label}
                   </TableSortLabel>
                 </Tooltip>
               </TableCell>
@@ -191,7 +191,7 @@ export default function TraitsTable({ genotypes, targetDap, selected = [], onTog
 
 TraitsTable.propTypes = {
   genotypes: PropTypes.array.isRequired,
-  targetDap: PropTypes.number,
+  targetDay: PropTypes.number,
   selected: PropTypes.array,
   onToggle: PropTypes.func,
   filter: PropTypes.string

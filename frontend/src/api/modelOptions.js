@@ -8,8 +8,7 @@ import { FALLBACK_MODEL } from 'sections/trials/modelChoice';
 
 /**
  * The models a flight can be processed with, from GET /api/models (active
- * models only, Base first). Not the fixtures in api/models.js: those are for
- * the Models area, which is on hold.
+ * models only, Base first).
  *
  * `defaultModel` is the one the API marks as default, or Base v1 when the list
  * can't be read, so the upload page still works.

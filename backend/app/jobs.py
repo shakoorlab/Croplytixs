@@ -53,10 +53,19 @@ def _cloud_session():
     return AuthorizedSession(credentials), project
 
 
-def run_cloud_job(flight_id: str | None, session=None, project: str | None = None, job: str | None = None, env: dict[str, str] | None = None) -> str:
+def run_cloud_job(
+    flight_id: str | None,
+    session=None,
+    project: str | None = None,
+    job: str | None = None,
+    env: dict[str, str] | None = None,
+    timeout: int | None = None,
+) -> str:
     """Starts one execution of a job (the ingest job unless `job` says otherwise)
     with FLIGHT_ID set, and any `env` besides (the label-set task sends TASK
-    and LABELSET_ID, and no flight). Returns the operation name."""
+    and LABELSET_ID, and no flight). `timeout`, in seconds, replaces the job's
+    task timeout for this execution only (a training run needs hours). Returns
+    the operation name."""
     job = job or settings.INGEST_JOB
     if not settings.INGEST_REGION:
         raise JobStartError("Running jobs on Cloud Run needs INGEST_REGION (the jobs' region).")
@@ -66,7 +75,9 @@ def run_cloud_job(flight_id: str | None, session=None, project: str | None = Non
     url = f"{RUN_API}/projects/{project}/locations/{settings.INGEST_REGION}/jobs/{job}:run"
     variables = [{"name": "FLIGHT_ID", "value": flight_id}] if flight_id else []
     variables += [{"name": name, "value": value} for name, value in (env or {}).items()]
-    body = {"overrides": {"containerOverrides": [{"env": variables}]}}
+    body: dict = {"overrides": {"containerOverrides": [{"env": variables}]}}
+    if timeout:
+        body["overrides"]["timeout"] = f"{int(timeout)}s"
     response = session.post(url, json=body, timeout=20)
     if response.status_code >= 400:
         try:
@@ -178,7 +189,7 @@ def process_after_ingest(flight_id: str, repo: Repo, store: ObjectStore) -> bool
         return False
     model_id = flight.get("modelId") or DEFAULT_MODEL_ID
     try:
-        resolve(model_id)
+        resolve(model_id, repo)
     except UnknownModel:
         error = f"Model {model_id} is not available."
         processing = {
@@ -222,4 +233,54 @@ def start_label_set(set_id: str, repo: Repo, store: ObjectStore, background: Bac
         log.exception("label set %s: could not start the job", set_id)
         fields = {"status": "failed", "finishedAt": utcnow(), "error": f"Could not start the label-set job: {exc}"}
         repo.update_label_set(set_id, fields)
+        return fields
+
+
+# ---------------------------------------------------------------------------
+# training runs
+# ---------------------------------------------------------------------------
+def _timeout_text(minutes: int) -> str:
+    """240 as "4h", 90 as "90m": the form gcloud's --task-timeout takes."""
+    return f"{minutes // 60}h" if minutes % 60 == 0 else f"{minutes}m"
+
+
+def start_training_run(run_id: str, repo: Repo, store: ObjectStore, background: BackgroundTasks | None) -> dict:
+    """Starts a training run already recorded as queued (app/training/runs.py),
+    where processing runs (PROCESS_RUNNER): inline in this process, as an
+    execution of PROCESS_JOB with TASK=train, or not at all (off). On Cloud Run
+    the run gets TRAIN_TIMEOUT_MINUTES as its timeout, unless
+    TRAIN_TIMEOUT_OVERRIDE is false. Returns the record's fields as they stand
+    when the call returns."""
+    if settings.PROCESS_RUNNER == "off":
+        return {}
+    if settings.PROCESS_RUNNER == "inline":
+        from .training.runs import run_training
+
+        if background is None:
+            run_training(run_id, repo, store)
+        else:
+            background.add_task(run_training, run_id, repo, store)
+        return {}
+    override = settings.TRAIN_TIMEOUT_OVERRIDE
+    try:
+        operation = run_cloud_job(
+            None,
+            job=settings.PROCESS_JOB,
+            env={"TASK": "train", "RUN_ID": run_id},
+            timeout=settings.TRAIN_TIMEOUT_MINUTES * 60 if override else None,
+        )
+        log.info("training run %s: started %s", run_id, operation)
+        return {}
+    except Exception as exc:
+        log.exception("training run %s: could not start the job", run_id)
+        error = f"Could not start the training job: {exc}"
+        if override:
+            region = f" --region {settings.INGEST_REGION}" if settings.INGEST_REGION else ""
+            error += (
+                " If Cloud Run refused the time limit, set it on the job once: "
+                f"gcloud run jobs update {settings.PROCESS_JOB}{region} --task-timeout {_timeout_text(settings.TRAIN_TIMEOUT_MINUTES)}, "
+                "then set TRAIN_TIMEOUT_OVERRIDE=false and start the run again."
+            )
+        fields = {"status": "failed", "finishedAt": utcnow(), "error": error}
+        repo.update_training_run(run_id, fields)
         return fields

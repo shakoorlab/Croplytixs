@@ -278,6 +278,19 @@ def test_cloud_job_sends_extra_env_and_no_flight_when_there_is_none(monkeypatch)
     assert body == {"overrides": {"containerOverrides": [{"env": [{"name": "TASK", "value": "labels"}, {"name": "LABELSET_ID", "value": "ls_1"}]}]}}
 
 
+def test_cloud_job_sends_the_env_and_a_time_limit_when_given(monkeypatch):
+    monkeypatch.setattr(settings, "INGEST_REGION", "us-central1")
+    session = FakeSession()
+    jobs.run_cloud_job(None, session=session, project="proj", job="croplytix-process", env={"TASK": "train", "RUN_ID": "tr_1"}, timeout=14400)
+    _, body = session.calls[0]
+    assert body == {
+        "overrides": {
+            "containerOverrides": [{"env": [{"name": "TASK", "value": "train"}, {"name": "RUN_ID", "value": "tr_1"}]}],
+            "timeout": "14400s",
+        }
+    }
+
+
 def test_cloudrun_refusal_is_recorded_on_the_flight(client, trial, tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "INGEST_RUNNER", "cloudrun")
     monkeypatch.setattr(settings, "INGEST_REGION", "us-central1")

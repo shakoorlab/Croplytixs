@@ -21,7 +21,8 @@ plotkeys.json is a file and not part of the record, because a set can hold
 thousands of plots and a Firestore document is at most 1 MiB.
 
 Duplicates (submissions only). An earlier submission counts while it is
-queued, running or complete and its review is pending or approved:
+queued, running or complete and its review is pending or approved. A denied
+or revoked submission does not count:
   - the API keeps only plots whose fingerprint (labels.plot_fingerprint) is new
   - this job also drops plots whose mask is the same as one already submitted
 Both are counted as "unchanged". Exports are never checked.
@@ -110,7 +111,7 @@ def is_busy(record: dict) -> bool:
 
 def counts_as_submitted(record: dict) -> bool:
     """An earlier submission that blocks the same plots: queued, running or
-    complete, and not denied (its review is pending or approved)."""
+    complete, and not denied or revoked (its review is pending or approved)."""
     record = settled(record)
     return (
         record.get("kind") == "submission"
@@ -218,11 +219,11 @@ def selection_counts(selection: FlightSelection, site: str) -> dict:
     """Included by source, skipped by reason, and test against train."""
     counts = empty_counts()
     counts["skipped"].update(selection.skipped)
-    date = selection.flight.get("flightDate") or ""
+    trial_id = selection.flight.get("trialId") or ""
     for plot, source in selection.included:
         counts["included"][source] += 1
         counts["included"]["total"] += 1
-        counts["split"][labels.split_of(site, date, plot["plotId"])] += 1
+        counts["split"][labels.split_of(site, trial_id, plot["plotId"])] += 1
     return counts
 
 
@@ -501,7 +502,7 @@ def _write_flight(
                     col=plot.get("col"),
                     genotype=plot.get("genotype"),
                     labelSource=source,
-                    split=labels.split_of(site, date, plot["plotId"]),
+                    split=labels.split_of(site, trial_id, plot["plotId"]),
                     resultVersion=version,
                     modelId=model_id,
                     accountId=account_id,
