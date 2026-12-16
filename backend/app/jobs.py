@@ -189,7 +189,7 @@ def process_after_ingest(flight_id: str, repo: Repo, store: ObjectStore) -> bool
         return False
     model_id = flight.get("modelId") or DEFAULT_MODEL_ID
     try:
-        resolve(model_id)
+        resolve(model_id, repo)
     except UnknownModel:
         error = f"Model {model_id} is not available."
         processing = {

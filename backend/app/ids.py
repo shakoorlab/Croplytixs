@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import secrets
+import time
 import unicodedata
 from typing import Callable
 
@@ -39,6 +40,12 @@ def label_set_id() -> str:
 def training_run_id() -> str:
     """`tr_` and 12 hex characters, like flight ids."""
     return "tr_" + secrets.token_hex(6)
+
+
+def model_event_id() -> str:
+    """`ev_`, the time in nanoseconds as 16 hex characters, and 4 random ones:
+    ids sort in the order the events happened."""
+    return f"ev_{time.time_ns():016x}{secrets.token_hex(2)}"
 
 
 _SAFE_FILENAME = re.compile(r"[^A-Za-z0-9._()-]+")

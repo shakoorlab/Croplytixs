@@ -13,6 +13,8 @@ The record, trainingRuns/{runId} (app/db.py):
     candidate   {weightsKey, sha256}, written as soon as the file is saved
     report      small: per-site metrics, overall means, passes, warnings.
                 report.json in the snapshot has everything.
+    decision    the Model manager's, once made (app/model_actions.py):
+                {action: promoted, modelId, by, at} or {action: rejected, by, at}
     note, error, createdBy, createdAt, startedAt, finishedAt
 
 A job that is stopped (out of memory, or past its time limit) cannot write
@@ -178,9 +180,10 @@ class _Progress:
             self.last = now
 
 
-def _spec(model_id: str) -> ModelSpec:
+def _spec(model_id: str, repo: Repo) -> ModelSpec:
+    """The model with this id, Global versions in Firestore included."""
     try:
-        return resolve(model_id)
+        return resolve(model_id, repo)
     except UnknownModel as exc:
         raise TrainingError(str(exc)) from exc
 
@@ -202,10 +205,10 @@ def _run(record: dict, config: dict, repo: Repo, store: ObjectStore, source_dir:
     began = time.time()
     timings: dict[str, float] = {}
     _check_libraries()
-    parent = _spec(record["parent"]["id"])
+    parent = _spec(record["parent"]["id"], repo)
     if parent.sha256 != record["parent"].get("sha256"):
         raise TrainingError(PARENT_CHANGED)
-    base = _spec(DEFAULT_MODEL_ID)
+    base = _spec(DEFAULT_MODEL_ID, repo)
     pool = build_pool(repo, store, corrected_weight=float(config["correctedWeight"]), accepted_max_share=float(config["acceptedMaxShare"]))
     counts = pool.counts()
     train.use_every_core()

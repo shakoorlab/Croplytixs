@@ -101,6 +101,32 @@ def check_flight_prefix(prefix: str, flight: dict) -> None:
         raise UnsafeDelete(f"Refused to delete {prefix!r}: it is not the folder of flight {flight_id!r}.")
 
 
+_RUN_ID = re.compile(r"tr_[A-Za-z0-9]+")
+_GLOBAL_VERSION_ID = re.compile(r"yam-canopy-global-v([0-9]+)")
+
+
+def check_run_prefix(prefix: str, run_id: str) -> None:
+    """Refuse a folder delete that is not exactly one of a training run's two
+    folders: training/snapshots/{runId}/ or models/global/candidates/{runId}/.
+    Raises UnsafeDelete; deletes nothing."""
+    if not (_segment(run_id) and _RUN_ID.fullmatch(run_id)):
+        raise UnsafeDelete(f"Refused to delete {prefix!r}: {run_id!r} is not a training run id.")
+    if prefix not in (f"training/snapshots/{run_id}/", f"models/global/candidates/{run_id}/"):
+        raise UnsafeDelete(f"Refused to delete {prefix!r}: it is not a folder of training run {run_id!r}.")
+
+
+def check_model_prefix(prefix: str, model_id: str) -> None:
+    """Refuse a folder delete that is not exactly a stored Global version's
+    folder, models/global/{modelId}/, for Global v2 or later. So Base, Global
+    v1 (whose file is Base's) and models/global/candidates/ are never reached.
+    Raises UnsafeDelete; deletes nothing."""
+    match = _GLOBAL_VERSION_ID.fullmatch(model_id or "")
+    if not match or int(match.group(1)) < 2:
+        raise UnsafeDelete(f"Refused to delete {prefix!r}: {model_id!r} is not a Global version from v2 up.")
+    if prefix != f"models/global/{model_id}/":
+        raise UnsafeDelete(f"Refused to delete {prefix!r}: it is not the folder of {model_id!r}.")
+
+
 class ObjectStore(Protocol):
     def put(self, key: str, fileobj: BinaryIO, content_type: str | None = None) -> int:
         """Stream `fileobj` into the store under `key`. Returns bytes written."""

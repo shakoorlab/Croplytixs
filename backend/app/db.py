@@ -21,6 +21,10 @@ Firestore layout
     rosters/{accountId}:{trialId}  the trial's field map (plot roster), if it has one
     labelSets/{setId}              a label set: an export, or a submission to Global (app/labelsets.py)
     trainingRuns/{runId}           a run that trains a candidate Global model (app/training)
+    models/{modelId}               a Global version from v2 up; or, for Global v1, only its state
+                                   (app/model_registry.py)
+    config/globalActive            which Global version is current, and the last number made
+    modelEvents/{eventId}          one per Model manager action (app/model_actions.py)
 
 The field map is not on the trial document: the trials list reads every trial
 document, and a field map can hold 10,000 entries.
@@ -159,6 +163,30 @@ class Repo(Protocol):
         """Every training run, newest first."""
 
     def update_training_run(self, run_id: str, fields: Doc) -> None: ...
+    def delete_training_run(self, run_id: str) -> None: ...
+
+    # Global model versions (app/model_registry.py), the config documents and
+    # the Model manager's audit events (app/model_actions.py)
+    def list_model_versions(self) -> list[Doc]:
+        """Every models/ document, by number."""
+
+    def get_model_version(self, model_id: str) -> Doc | None: ...
+    def put_model_version(self, doc: Doc) -> Doc:
+        """Store doc's id, replacing the document whole."""
+
+    def delete_model_version(self, model_id: str) -> None: ...
+    def get_config(self, name: str) -> Doc | None: ...
+    def set_config(self, name: str, doc: Doc) -> None:
+        """Replace the config document `name` whole."""
+
+    def add_model_event(self, doc: Doc) -> Doc: ...
+    def list_model_events(self) -> list[Doc]:
+        """Newest first."""
+
+    def model_uses(self, model_id: str, limit: int) -> dict[str, int]:
+        """How much uses a model, each count at most `limit`: `results` made
+        with it (model.id), and `flights` whose modelId or processing.modelId
+        names it."""
 
     def describe(self) -> str: ...
 
@@ -176,6 +204,9 @@ class MemoryRepo:
         self._rosters: dict[str, Doc] = {}  # by trial_key
         self._label_sets: dict[str, Doc] = {}
         self._training_runs: dict[str, Doc] = {}
+        self._model_versions: dict[str, Doc] = {}
+        self._config: dict[str, Doc] = {}
+        self._model_events: dict[str, Doc] = {}
 
     def create_trial(self, doc: Doc) -> Doc:
         self._trials[trial_key(doc["accountId"], doc["id"])] = dict(doc)
@@ -327,6 +358,46 @@ class MemoryRepo:
     def update_training_run(self, run_id: str, fields: Doc) -> None:
         self._training_runs[run_id].update(copy.deepcopy(fields))
 
+    def delete_training_run(self, run_id: str) -> None:
+        self._training_runs.pop(run_id, None)
+
+    def list_model_versions(self) -> list[Doc]:
+        rows = [copy.deepcopy(d) for d in self._model_versions.values()]
+        return sorted(rows, key=lambda d: (int(d.get("number") or 0), d.get("id") or ""))
+
+    def get_model_version(self, model_id: str) -> Doc | None:
+        doc = self._model_versions.get(model_id)
+        return copy.deepcopy(doc) if doc else None
+
+    def put_model_version(self, doc: Doc) -> Doc:
+        self._model_versions[doc["id"]] = copy.deepcopy(doc)
+        return doc
+
+    def delete_model_version(self, model_id: str) -> None:
+        self._model_versions.pop(model_id, None)
+
+    def get_config(self, name: str) -> Doc | None:
+        doc = self._config.get(name)
+        return copy.deepcopy(doc) if doc else None
+
+    def set_config(self, name: str, doc: Doc) -> None:
+        self._config[name] = copy.deepcopy(doc)
+
+    def add_model_event(self, doc: Doc) -> Doc:
+        self._model_events[doc["id"]] = copy.deepcopy(doc)
+        return doc
+
+    def list_model_events(self) -> list[Doc]:
+        rows = [copy.deepcopy(d) for d in self._model_events.values()]
+        return sorted(rows, key=lambda d: (d.get("at") or "", d.get("id") or ""), reverse=True)
+
+    def model_uses(self, model_id: str, limit: int) -> dict[str, int]:
+        results = sum(1 for d in self._results.values() if (d.get("model") or {}).get("id") == model_id)
+        flights = sum(
+            1 for d in self._flights.values() if d.get("modelId") == model_id or (d.get("processing") or {}).get("modelId") == model_id
+        )
+        return {"results": min(results, limit), "flights": min(flights, limit)}
+
     def describe(self) -> str:
         return "memory"
 
@@ -343,6 +414,9 @@ class FirestoreRepo:
     ROSTERS = "rosters"
     LABEL_SETS = "labelSets"
     TRAINING_RUNS = "trainingRuns"
+    MODEL_VERSIONS = "models"
+    CONFIG = "config"
+    MODEL_EVENTS = "modelEvents"
 
     def __init__(self, project: str | None = None, database: str = "(default)"):
         from google.cloud import firestore
@@ -553,6 +627,52 @@ class FirestoreRepo:
 
     def update_training_run(self, run_id: str, fields: Doc) -> None:
         self._db.collection(self.TRAINING_RUNS).document(run_id).update(fields)
+
+    def delete_training_run(self, run_id: str) -> None:
+        self._db.collection(self.TRAINING_RUNS).document(run_id).delete()
+
+    # -- Global model versions, config, audit events ---------------------------
+    def list_model_versions(self) -> list[Doc]:
+        # No filter, sorted here: a handful of documents, no index to create.
+        rows = [s.to_dict() for s in self._db.collection(self.MODEL_VERSIONS).stream()]
+        return sorted(rows, key=lambda d: (int(d.get("number") or 0), d.get("id") or ""))
+
+    def get_model_version(self, model_id: str) -> Doc | None:
+        snap = self._db.collection(self.MODEL_VERSIONS).document(model_id).get()
+        return snap.to_dict() if snap.exists else None
+
+    def put_model_version(self, doc: Doc) -> Doc:
+        self._db.collection(self.MODEL_VERSIONS).document(doc["id"]).set(doc)
+        return doc
+
+    def delete_model_version(self, model_id: str) -> None:
+        self._db.collection(self.MODEL_VERSIONS).document(model_id).delete()
+
+    def get_config(self, name: str) -> Doc | None:
+        snap = self._db.collection(self.CONFIG).document(name).get()
+        return snap.to_dict() if snap.exists else None
+
+    def set_config(self, name: str, doc: Doc) -> None:
+        self._db.collection(self.CONFIG).document(name).set(doc)
+
+    def add_model_event(self, doc: Doc) -> Doc:
+        self._db.collection(self.MODEL_EVENTS).document(doc["id"]).set(doc)
+        return doc
+
+    def list_model_events(self) -> list[Doc]:
+        # No filter, sorted here. Event ids start with the time, so two events
+        # in the same second still sort newest first.
+        rows = [s.to_dict() for s in self._db.collection(self.MODEL_EVENTS).stream()]
+        return sorted(rows, key=lambda d: (d.get("at") or "", d.get("id") or ""), reverse=True)
+
+    def model_uses(self, model_id: str, limit: int) -> dict[str, int]:
+        # One equality filter per query, each limited: enough to say "100 or
+        # more" without reading every result. Firestore indexes map fields
+        # (model.id, processing.modelId) by itself.
+        results = len(list(self._where(self.RESULTS, "model.id", model_id).limit(limit).stream()))
+        flights = {s.id for s in self._where(self.FLIGHTS, "modelId", model_id).limit(limit).stream()}
+        flights |= {s.id for s in self._where(self.FLIGHTS, "processing.modelId", model_id).limit(limit).stream()}
+        return {"results": results, "flights": min(len(flights), limit)}
 
     def describe(self) -> str:
         return f"firestore:{self._database}"

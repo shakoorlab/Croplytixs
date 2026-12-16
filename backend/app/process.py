@@ -224,7 +224,7 @@ def process_flight(flight_id: str, repo: Repo, store: ObjectStore, *, source_dir
 
     try:
         try:
-            spec = resolve(record["modelId"])
+            spec = resolve(record["modelId"], repo)
         except UnknownModel as exc:
             raise ProcessError(str(exc)) from exc
         record["modelId"] = spec.id

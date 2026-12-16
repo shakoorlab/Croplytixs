@@ -102,5 +102,5 @@ def test_a_site_with_train_plots_only_is_listed_with_no_scores():
     ]
     out = report(rows("Godet", 20, 0.8, 0.7), sites=sites)
     bouake = next(s for s in out["sites"] if s["site"] == "Bouaké")
-    assert bouake == {"site": "Bouaké", "trainPlots": 8, "testPlots": 0, "counted": False, "candidate": None, "parent": None, "base": None}
+    assert bouake == {"site": "Bouaké", "trainPlots": 8, "testPlots": 0, "emptyLabelPlots": 0, "counted": False, "candidate": None, "parent": None, "base": None}
     assert next(s for s in out["sites"] if s["site"] == "Godet")["trainPlots"] == 30

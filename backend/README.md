@@ -85,7 +85,13 @@ the end of `docs/gcp-setup.md` (Application Default Credentials).
 | PUT | `/api/trials/{trial_id}/flights/{flight_id}/corrections/{plot_id}` | save a plot's brush strokes (`{strokes}`, `[]` clears); the next process run applies them (app/corrections.py) |
 | GET | `/api/trials/{trial_id}/flights/{flight_id}/results/overlay` | the result's field picture (WebP) |
 | GET | `/api/trials/{trial_id}/flights/{flight_id}/map` | short-lived signed links to the viewing COG and a result's assignment raster (`?version=n`), read by the browser with Range requests |
-| GET | `/api/models` | the models a flight can be processed with |
+| GET | `/api/models` | the models a flight can be processed with: Base v1, then every Global version that is not archived; `current` marks the current Global |
+| GET | `/api/models/all` | Model manager only: every Base and Global version, archived ones too, with `created_by` and `created_at` |
+| POST | `/api/models/{model_id}/activate` | Model manager only: make a Global version the current Global (Roll back, Make active). Not Base, not an archived version |
+| POST | `/api/models/{model_id}/archive` | Model manager only: take a Global version out of the model list. It still resolves. Not Base, not the current Global |
+| POST | `/api/models/{model_id}/unarchive` | Model manager only: put an archived Global version back in the model list |
+| DELETE | `/api/models/{model_id}` | Model manager only: delete a Global version from v2 up, its weights and its record. Blocked while it is current, while a result or a flight names it, or while a working run starts from it |
+| POST | `/api/models/reset-global` | Model manager only: make Global v1 current again (unarchived if need be) and archive every other Global version. Deletes nothing |
 | GET / POST | `/api/trials/{trial_id}/label-sets` | list (newest first) / make a label set of confirmed plots in the lab's training format: `{kind: export or submission, flightIds, permission}` (app/labelsets.py). A submission needs `permission: true` and a yam trial; 409 when its plots were already submitted |
 | GET | `/api/trials/{trial_id}/label-sets/preview` | what a set would hold, without building it (`?kind=&flightIds=a,b`); for a submission also new, changed and alreadySubmitted |
 | GET | `/api/trials/{trial_id}/label-sets/{set_id}` | one label set: status (queued, running, complete or failed), counts, error |
@@ -97,12 +103,44 @@ the end of `docs/gcp-setup.md` (Application Default Credentials).
 | POST | `/api/model-runs` | Model manager only: start a training run of the Global model on approved submissions, `{note?}` (app/training). 409 while a run is queued or running; 422 when no approved plot can train. Nothing here makes a model active |
 | GET | `/api/model-runs` | Model manager only: every training run, newest first |
 | GET | `/api/model-runs/{run_id}` | Model manager only: one run: status (queued, running, scoring, complete or failed), parent, settings, counts, progress, candidate, report, error |
+| POST | `/api/model-runs/{run_id}/promote` | Model manager only: make a complete run's candidate the next Global version and the current Global |
+| POST | `/api/model-runs/{run_id}/reject` | Model manager only: record that a complete run's candidate is not used. Its files are kept |
+| DELETE | `/api/model-runs/{run_id}` | Model manager only: delete a run that is not working: its snapshot, its candidate and its record |
+| GET | `/api/model-events` | Model manager only: the audit trail of the actions on models and runs, newest first |
 | PUT / DELETE | `/api/local-uploads/{session_id}` | local runs only: stands in for Cloud Storage's upload sessions |
 | GET / HEAD | `/api/local-objects/{token}` | local runs only: stands in for Cloud Storage's signed URLs (Range requests included) |
 
 Every route but `/api/health` and the two local stand-ins needs a signed-in user.
 
 `/docs` has the live version with schemas and a try-it-out form.
+
+### Global versions and the Model manager's actions
+
+The rules are in `app/model_actions.py`; where each model lives is in
+`app/model_registry.py`.
+
+- Base v1 and Global v1 are in code. Global v2 and up are Firestore documents,
+  `models/{modelId}`. Their weights are at `models/global/{modelId}/model.pt`.
+- `config/globalActive` names the current Global. With no such document, Global
+  v1 is current. A training run starts from the current Global.
+- Promote copies the candidate's weights, checks their SHA-256, adds the next
+  version and makes it current. A run whose parent is no longer the current
+  Global is not promoted: start a new run. A per-site check that did not pass
+  is a warning, not a block.
+- A version number is never used again, even after a delete.
+- An archived version is not in the model list, but it still resolves: old
+  results open and run again.
+- Base v1 is never archived or deleted. Global v1 is never deleted.
+- Every action takes `?dryRun=true`: it says what it would do and writes
+  nothing. Every answer has the shape `{action, target, allowed, changes,
+  blockedBy, warnings, message}`.
+- An action that is not allowed, or that would change nothing, answers 409 and
+  writes nothing. If the copied weights' SHA-256 is wrong, the copy is deleted,
+  nothing else is written, and the answer is 500.
+- Each real action writes one audit event, `modelEvents/{eventId}`. A dry run or
+  a blocked action writes none.
+- A delete reaches only the folders of that run or that version
+  (`app/storage.py`, `check_run_prefix` and `check_model_prefix`).
 
 ## Known limits, and what fixes them
 

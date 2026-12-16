@@ -6,8 +6,11 @@ scores the candidate per site against the current Global and Base. POST
 records a run as queued and starts its job; GET reads runs. Only one run may
 be queued or running at a time.
 
-Nothing here makes a model active. Promote, reject, roll back, archive,
-delete and reset come in task 2.2.
+Creating a run makes no model active. Promote makes a complete run's
+candidate the next Global version and the current one; Reject records that it
+will not be used; Delete removes a run that is not working, with its files.
+These three take ?dryRun=true, and their rules are in app/model_actions.py.
+Archive, roll back, delete a version and reset are on /api/models.
 
 Every route needs the Model manager role (auth.require_model_manager); a
 member gets 403 and nothing changes.
@@ -19,6 +22,7 @@ import logging
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
+from .. import model_actions
 from ..auth import User, require_model_manager
 from ..deps import get_repo, get_store
 from ..db import Repo
@@ -30,6 +34,7 @@ from ..settings import settings
 from ..storage import ObjectStore
 from ..training import runs
 from ..training.pool import TrainingPoolError, build_pool
+from .models import DryRun, act
 
 log = logging.getLogger("croplytix.model_runs")
 
@@ -55,7 +60,7 @@ def create_run(
     except TrainingPoolError as exc:
         raise HTTPException(422, str(exc)) from exc
     by = user.email or user.uid
-    record = runs.new_record(training_run_id(), current_global(), by=by, note=body.note if body else None, counts=pool.counts())
+    record = runs.new_record(training_run_id(), current_global(repo), by=by, note=body.note if body else None, counts=pool.counts())
     repo.create_training_run(record)
     log.info("training run %s queued by %s: parent=%s train=%d test=%d", record["id"], by, record["parent"]["id"], len(pool.train), len(pool.test))
     record.update(start_training_run(record["id"], repo, store, background))
@@ -74,3 +79,30 @@ def get_run(run_id: str, user: User = Depends(require_model_manager), repo: Repo
     if not record:
         raise HTTPException(404, f"No training run '{run_id}'.")
     return runs.settled(record)
+
+
+@router.post("/{run_id}/promote")
+def promote_run(
+    run_id: str, dry_run: bool = DryRun, user: User = Depends(require_model_manager), repo: Repo = Depends(get_repo), store: ObjectStore = Depends(get_store)
+):
+    """Make a complete run's candidate the next Global version, and the current Global."""
+    by = user.email or user.uid
+    return act(lambda: model_actions.plan_promote(run_id, repo, store, by), dry_run=dry_run, repo=repo, user=user)
+
+
+@router.post("/{run_id}/reject")
+def reject_run(
+    run_id: str, dry_run: bool = DryRun, user: User = Depends(require_model_manager), repo: Repo = Depends(get_repo), store: ObjectStore = Depends(get_store)
+):
+    """Record that a complete run's candidate will not be used. Its files are kept."""
+    by = user.email or user.uid
+    return act(lambda: model_actions.plan_reject(run_id, repo, store, by), dry_run=dry_run, repo=repo, user=user)
+
+
+@router.delete("/{run_id}")
+def delete_run(
+    run_id: str, dry_run: bool = DryRun, user: User = Depends(require_model_manager), repo: Repo = Depends(get_repo), store: ObjectStore = Depends(get_store)
+):
+    """Delete a run that is not queued, running or scoring: its snapshot, its candidate and its record."""
+    by = user.email or user.uid
+    return act(lambda: model_actions.plan_delete_run(run_id, repo, store, by), dry_run=dry_run, repo=repo, user=user)

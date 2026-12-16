@@ -12,11 +12,14 @@ A training run (runs.py has the job):
  4. score.py  scores the candidate, the current Global and Base on each site's
               test plots, and says whether the candidate passes.
 
-Nothing here makes a model active. Promote, reject, roll back, archive and
-delete come in task 2.2.
+Nothing here makes a model active. The Model manager decides on a complete
+run (app/model_actions.py): Promote copies its candidate to
+models/global/{modelId}/model.pt as the next Global version and makes it
+current; Reject only records the decision.
 
 Every file a run writes is under one of two folders named by its run id, so a
-run and its candidate can be deleted together and test runs found by id:
+run and its candidate can be deleted together (DELETE /api/model-runs/{runId})
+and test runs found by id:
 
     training/snapshots/{runId}/
         images/<name>.tif          the chips the run used (copies)

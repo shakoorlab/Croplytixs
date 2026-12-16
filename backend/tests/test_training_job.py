@@ -54,8 +54,8 @@ def models(store, tmp_path, monkeypatch):
     """A random parent Global and a different random Base, in the local store."""
     parent = spec("test-global", "models/global/test/model.pt", put_weights(store, tmp_path, "models/global/test/model.pt", 1), "global")
     base = spec("test-base", "models/base/test/model.pt", put_weights(store, tmp_path, "models/base/test/model.pt", 2), "base")
-    monkeypatch.setattr(model_runs_router, "current_global", lambda: parent)
-    monkeypatch.setattr(runs, "resolve", lambda model_id: {parent.id: parent, DEFAULT_MODEL_ID: base}[model_id])
+    monkeypatch.setattr(model_runs_router, "current_global", lambda repo=None: parent)
+    monkeypatch.setattr(runs, "resolve", lambda model_id, repo=None: {parent.id: parent, DEFAULT_MODEL_ID: base}[model_id])
     return parent, base
 
 
@@ -161,7 +161,7 @@ def test_a_run_trains_scores_and_keeps_everything_under_its_run_id(client, repo,
 def test_weights_that_are_not_the_parents_fail_the_run(repo, store, models, approved, quick, monkeypatch):
     parent, base = models
     wrong = spec(parent.id, parent.weights_key, "0" * 64, "global")
-    monkeypatch.setattr(runs, "resolve", lambda model_id: {parent.id: wrong, DEFAULT_MODEL_ID: base}[model_id])
+    monkeypatch.setattr(runs, "resolve", lambda model_id, repo=None: {parent.id: wrong, DEFAULT_MODEL_ID: base}[model_id])
     record = runs.new_record("tr_wrong", wrong, by="m@example.com")
     repo.create_training_run(record)
     out = runs.run_training("tr_wrong", repo, store)
