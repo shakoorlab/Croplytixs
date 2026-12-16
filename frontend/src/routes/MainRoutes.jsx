@@ -13,6 +13,7 @@ const FlightDateSetup = Loadable(lazy(() => import('pages/trials/flight-date-set
 const FlightDetail = Loadable(lazy(() => import('pages/trials/flight')));
 const TrialReview = Loadable(lazy(() => import('pages/trials/review')));
 const TrialTraits = Loadable(lazy(() => import('pages/trials/traits')));
+const TrialCompare = Loadable(lazy(() => import('pages/trials/compare')));
 
 // render - models (back-of-house)
 const ModelRegistry = Loadable(lazy(() => import('pages/models/registry')));
@@ -68,6 +69,10 @@ const MainRoutes = {
         {
           path: ':trialId/traits',
           element: <TrialTraits />
+        },
+        {
+          path: ':trialId/compare',
+          element: <TrialCompare />
         }
       ]
     },
